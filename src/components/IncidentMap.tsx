@@ -727,10 +727,10 @@ export default function IncidentMap({
             return;
           }
 
-          const boundsZoom = map.getBoundsZoom(groupBounds, false, [60, 60]);
-          const nextZoom = Math.min(Math.max(boundsZoom, POINT_MIN_ZOOM), 17);
-          isProgrammaticMoveRef.current = true;
-          map.flyTo(groupBounds.getCenter(), nextZoom, { duration: 0.55 });
+            const boundsZoom = map.getBoundsZoom(groupBounds, false, L.point(60, 60));
+            const nextZoom = Math.min(Math.max(boundsZoom, POINT_MIN_ZOOM), 17);
+            isProgrammaticMoveRef.current = true;
+            map.flyTo(groupBounds.getCenter(), nextZoom, { duration: 0.55 });
         });
 
         clusterMarker.addTo(layer);
@@ -811,7 +811,7 @@ export default function IncidentMap({
       isProgrammaticMoveRef.current = true;
       map.flyTo(safeCenter, targetZoom, { duration: 0.55 });
     } else if (isCoveredByDrawer) {
-      map.panBy(isMobile ? [0, 140] : [190, 0], {
+      map.panBy(isMobile ? L.point(0, 140) : L.point(190, 0), {
         animate: true,
         duration: 0.35,
       });
