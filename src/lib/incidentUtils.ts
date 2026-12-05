@@ -55,11 +55,42 @@ function cleanAdminName(raw: string, prefixPattern: RegExp): string {
   return cleaned ? toTitleCase(cleaned) : '';
 }
 
-function normalizeAdminHierarchy(rawProv: string, rawKab: string, rawKec: string, rawDesa: string) {
+function extractKecamatanFromLokasi(lokasi: string): string {
+  const match = String(lokasi || '').match(
+    /\b(?:kecamatan|kec\.?)\s+([a-zA-Z\s]+?)(?=\s*(?:,|\.|kota|kab|prov|$))/i
+  );
+  if (!match) return '';
+  const candidate = toTitleCase(match[1].trim());
+  const validKota = KOTA_CIREBON_KECAMATAN.find(
+    (k) => k.toLowerCase() === candidate.toLowerCase()
+  );
+  return validKota || candidate;
+}
+
+function normalizeAdminHierarchy(
+  rawProv: string,
+  rawKab: string,
+  rawKec: string,
+  rawDesa: string,
+  rawLokasi = ''
+) {
   let provinsi = toTitleCase(String(rawProv || '').trim());
   let kabupaten = toTitleCase(String(rawKab || '').trim());
-  const kecamatan = cleanAdminName(rawKec, /^(kecamatan|kec\.?)\s+/i);
+  let kecamatan = cleanAdminName(rawKec, /^(kecamatan|kec\.?)\s+/i);
   const desa = cleanAdminName(rawDesa, /^(kelurahan|kel\.?|desa|ds\.?)\s+/i);
+
+  // Blokir kata non-wilayah (misal "Residence", "Perumahan", "Blok") atau nama Kota/Kab
+  if (
+    /^(?:kab\.?|kabupaten|kota)\s*cirebon$/i.test(kecamatan) ||
+    /\b(?:residence|perumahan|komplek|blok|gang|gg|jalan|jl)\b/i.test(kecamatan)
+  ) {
+    kecamatan = '';
+  }
+
+  // Fallback: jika kecamatan kosong/ngaco, ambil dari teks Lokasi Kejadian (misal "Kec. Harjamukti")
+  if (!kecamatan && rawLokasi) {
+    kecamatan = extractKecamatanFromLokasi(rawLokasi);
+  }
 
   if (kecamatan && KOTA_CIREBON_KECAMATAN.some((k) => k.toLowerCase() === kecamatan.toLowerCase())) {
     kabupaten = 'Kota Cirebon';
@@ -176,7 +207,7 @@ function diffMinutes(startStr: string, endStr: string): number | null {
   const e = parseMinutesOfDay(endStr);
   if (s === null || e === null) return null;
   let diff = e - s;
-  if (diff < 0) diff += 24 * 60; // Lewat tengah malam
+  if (diff < 0) diff += 24 * 60;
   return diff;
 }
 
@@ -185,9 +216,9 @@ export function parseRupiahToNumber(raw: string): number {
   if (!s || s === '-' || s === '0' || /nihil|tidak\s*ada|kosong/.test(s)) return 0;
 
   let multiplier = 1;
-  if (/miliar|milyar|\bm\b/.test(s)) multiplier = 1_000_000_000;
-  else if (/juta|\bjt\b/.test(s)) multiplier = 1_000_000;
-  else if (/ribu|\brb\b/.test(s)) multiplier = 1_000;
+  if (/(?:^|[\s\d.,])(?:miliar|milyar|m)\b/.test(s)) multiplier = 1_000_000_000;
+  else if (/(?:^|[\s\d.,])(?:juta|jt)\b/.test(s)) multiplier = 1_000_000;
+  else if (/(?:^|[\s\d.,])(?:ribu|rb)\b/.test(s)) multiplier = 1_000;
 
   const withoutThousandDots = s.replace(/\.(?=\d{3}(?!\d))/g, '');
   const numMatch = withoutThousandDots.match(/(\d+(?:[.,]\d+)?)/);
@@ -225,10 +256,6 @@ function normalizeHeader(h: string): string {
   return h.toLowerCase().replace(/[:._/()-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Pencocokan kolom aman: coba kecocokan persis (exact normalized) untuk semua kandidat dulu,
- * baru fallback ke kecocokan awal/kata utuh — mencegah "Danton" ketukar "Wadanton".
- */
 function pickCol(row: Record<string, string>, candidates: string[]): string {
   const entries = Object.entries(row).map(([k, v]) => ({
     norm: normalizeHeader(k),
@@ -275,15 +302,31 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
   const admin = normalizeAdminHierarchy(
     pickCol(row, ['Provinsi']),
     pickCol(row, ['Kabupaten_Kota']),
-    pickCol(row, ['Kecamatan']) || pickCol(row, ['Wilayah_Koordinat']),
+    pickCol(row, ['Kecamatan']),
     pickCol(row, ['Desa_Kelurahan'])
   );
 
-  const kerugianText = pickCol(row, ['Taksiran Kerugian', 'Kerugian']);
+  const rawKerugianText = pickCol(row, ['Taksiran Kerugian', 'Kerugian'])
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '')
+    .trim();
+  const parsedFromText = parseRupiahToNumber(rawKerugianText);
   const sheetNominal = parseInt(pickCol(row, ['Kerugian_Nominal']), 10);
-  const kerugianNominal = !isNaN(sheetNominal) && sheetNominal >= 0
-    ? sheetNominal
-    : parseRupiahToNumber(kerugianText);
+  // Jika sheet masih menyimpan angka terpotong (misal 250 untuk "250jt"), pakai hasil parse teks yang benar
+  const kerugianNominal =
+    !isNaN(sheetNominal) && sheetNominal >= 0
+      ? parsedFromText > sheetNominal && sheetNominal < 1000
+        ? parsedFromText
+        : sheetNominal
+      : parsedFromText;
+
+  const cleanKerugianText =
+    kerugianNominal > 0
+      ? formatShortRupiah(kerugianNominal)
+      : !rawKerugianText ||
+        /^[-–—0\s]+$/.test(rawKerugianText) ||
+        /nihil|tidak\s*ada|kosong/i.test(rawKerugianText)
+      ? 'Nihil'
+      : rawKerugianText;
 
   const latNum = parseFloat(pickCol(row, ['Latitude']).replace(',', '.'));
   const lngNum = parseFloat(pickCol(row, ['Longitude']).replace(',', '.'));
@@ -304,6 +347,7 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
   const berangkat = pickCol(row, ['Berangkat', 'Jam Berangkat', 'Waktu Menuju TKP']);
   const tiba = pickCol(row, ['Tiba', 'Tiba di TKP', 'Waktu Tiba']);
   const awalPadam = pickCol(row, ['Awal Pemadaman']);
+  const awalPendinginan = pickCol(row, ['Awal Pendinginan', 'Pendinginan']);
   const padam = pickCol(row, ['Padam', 'Api Padam', 'Waktu Padam']);
   const selesai = pickCol(row, ['Selesai', 'Kembali', 'Waktu Selesai']);
 
@@ -311,9 +355,16 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
   const waktuKeTkpMenit =
     travelMins !== null && travelMins >= 1 && travelMins <= 120 ? travelMins : null;
 
+  // Proses pemadaman aktif: dari Tiba di TKP sampai Awal Pendinginan (cadangan: Padam)
+  const activeFireMins = diffMinutes(tiba, awalPendinginan || padam);
+  const durasiPemadamanMenit =
+    activeFireMins !== null && activeFireMins >= 1 && activeFireMins <= 720
+      ? activeFireMins
+      : null;
+
   let durasi = pickCol(row, ['Durasi', 'Lama Penanganan']);
   if (!durasi) {
-    const opMins = diffMinutes(padam || awalPadam || tiba, selesai);
+    const opMins = diffMinutes(tiba || berangkat, selesai);
     if (opMins !== null && opMins > 0 && opMins <= 720) {
       durasi = `${opMins} menit`;
     }
@@ -323,6 +374,7 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
     berangkat ? `Berangkat ${formatWibTime(berangkat)}` : '',
     tiba ? `Tiba ${formatWibTime(tiba)}` : '',
     awalPadam ? `Mulai Padam ${formatWibTime(awalPadam)}` : '',
+    awalPendinginan ? `Awal Pendinginan ${formatWibTime(awalPendinginan)}` : '',
     padam ? `Padam ${formatWibTime(padam)}` : '',
     selesai ? `Selesai ${formatWibTime(selesai)}` : '',
   ].filter(Boolean);
@@ -354,6 +406,7 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
     penyebabRaw: rawCause || '-',
     penyebabRapih: aiCause || normalizeCauseFallback(rawCause),
     waktuKeTkpMenit,
+    durasiPemadamanMenit,
     durasi: durasi || '-',
     unit: pickCol(row, ['Unit', 'Armada']) || '-',
     media: pickCol(row, ['Media Pemadam', 'Alat Pemadam', 'Air', 'APAR']) || '-',
@@ -361,8 +414,17 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
     timeline: timelineParts.join(' → ') || '-',
     peleton: pickCol(row, ['Peleton', 'Regu']) || '-',
     jumlahPersonel: pickCol(row, ['Jumlah Personel', 'Personel']) || '-',
-    unsurEksternal: pickCol(row, ['Unsur Eksternal', 'Bantuan']) || '-',
-    kerugianText: kerugianText || '-',
+    unsurEksternal:
+      pickCol(row, [
+        'Petugas pelaksana eksternal',
+        'Unsur Eksternal',
+        'Unsur Bantuan',
+        'Instansi Terkait',
+        'Bantuan Instansi',
+        'Pihak Terlibat',
+        'Bantuan',
+      ]) || '-',
+    kerugianText: cleanKerugianText,
     kerugianNominal,
     hasKerugian: kerugianNominal > 0,
     lat: hasCoords ? latNum : null,

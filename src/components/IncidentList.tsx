@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { IncidentItem } from '@/lib/types';
 import { formatShortRupiah } from '@/lib/incidentUtils';
 
@@ -15,6 +15,23 @@ export default function IncidentList({
   selectedId,
   onSelect,
 }: IncidentListProps) {
+  const activeCardRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    // Auto-scroll list hanya di desktop agar di mobile tidak menarik scroll menjauh dari peta
+    if (
+      selectedId &&
+      activeCardRef.current &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1024
+    ) {
+      activeCardRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    }
+  }, [selectedId]);
+
   if (incidents.length === 0) {
     return (
       <div className="incident-list">
@@ -31,11 +48,12 @@ export default function IncidentList({
         const isSelected = item.id === selectedId;
         const lossLabel = item.hasKerugian
           ? formatShortRupiah(item.kerugianNominal)
-          : item.kerugianText;
+          : item.kerugianText?.trim() || 'Nihil';
 
         return (
           <button
             key={item.id}
+            ref={isSelected ? activeCardRef : null}
             type="button"
             className={`incident-card ${isSelected ? 'incident-card--selected' : ''}`}
             onClick={() => onSelect(item)}

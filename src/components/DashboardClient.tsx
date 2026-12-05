@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useTransition } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DASHBOARD_CONFIG } from '@/lib/config';
@@ -25,9 +25,15 @@ export default function DashboardClient({
   fetchError,
 }: DashboardClientProps) {
   const router = useRouter();
+  const mapStageRef = useRef<HTMLElement | null>(null);
   const [isPending, startTransition] = useTransition();
   const [theme, setTheme] = useState<'dark' | 'light'>(DASHBOARD_CONFIG.defaultTheme);
   const [selectedIncident, setSelectedIncident] = useState<IncidentItem | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{
+    incident: IncidentItem;
+    nonce: number;
+  } | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const [filters, setFilters] = useState<IncidentFilterState>({
     year: '',
@@ -51,6 +57,15 @@ export default function DashboardClient({
     }
   }, []);
 
+  useEffect(() => {
+    if (!aboutOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAboutOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [aboutOpen]);
+
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
@@ -63,6 +78,32 @@ export default function DashboardClient({
       router.refresh();
     });
   };
+
+  const handleMapSelectKecamatan = useCallback((kecName: string) => {
+    setSelectedIncident(null);
+    setFilters((prev) => ({
+      ...prev,
+      province: kecName ? 'Jawa Barat' : '',
+      kabupaten: kecName ? 'Kota Cirebon' : '',
+      kecamatan: kecName,
+      desa: '',
+    }));
+  }, []);
+
+  const handleZoomToIncident = useCallback((item: IncidentItem) => {
+    setSelectedIncident(item);
+    setFocusRequest((prev) => ({
+      incident: item,
+      nonce: (prev?.nonce || 0) + 1,
+    }));
+
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      mapStageRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }
+  }, []);
 
   const filtered = useMemo(
     () => filterIncidents(initialIncidents, filters),
@@ -100,6 +141,16 @@ export default function DashboardClient({
         <div className="topbar-actions">
           <button
             type="button"
+            className="topbar-btn topbar-btn--icon"
+            onClick={() => setAboutOpen(true)}
+            aria-label="Tentang Situs dan Teknologi yang Digunakan"
+            title="Tentang Situs & Teknologi"
+          >
+            !
+          </button>
+
+          <button
+            type="button"
             className="topbar-btn"
             onClick={toggleTheme}
             aria-label="Ganti Mode Tema"
@@ -134,22 +185,26 @@ export default function DashboardClient({
               setFilters(next);
               setSelectedIncident(null);
             }}
+            onZoomToIncident={handleZoomToIncident}
           />
 
           <IncidentList
             incidents={filtered}
             selectedId={selectedIncident?.id || null}
-            onSelect={(item) => setSelectedIncident(item)}
+            onSelect={handleZoomToIncident}
           />
         </aside>
 
-        <main className="map-stage">
+        <main ref={mapStageRef} className="map-stage">
           <div className="map-wrapper">
             <IncidentMap
               incidents={filtered}
               selectedIncident={selectedIncident}
+              focusRequest={focusRequest}
+              activeKecamatan={filters.kecamatan}
               theme={theme}
               onSelectIncident={(item) => setSelectedIncident(item)}
+              onSelectKecamatan={handleMapSelectKecamatan}
             />
           </div>
 
@@ -159,6 +214,68 @@ export default function DashboardClient({
           />
         </main>
       </div>
+
+      {/* Modal Info Sistem ("!") */}
+      {aboutOpen && (
+        <div
+          className="kpi-modal-backdrop"
+          onClick={() => setAboutOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tentang Situs"
+        >
+          <div className="kpi-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="kpi-modal-header">
+              <h3 className="kpi-modal-title">Tentang Situs & Arsitektur Sistem</h3>
+              <button
+                type="button"
+                className="detail-close-btn"
+                onClick={() => setAboutOpen(false)}
+                aria-label="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="kpi-modal-body">
+              <div className="about-item">
+                <strong>Kerangka Aplikasi Web</strong>
+                <p>
+                  Next.js (App Router) & TypeScript untuk pemrosesan data sisi server dan
+                  antarmuka responsif mode terang/gelap.
+                </p>
+              </div>
+
+              <div className="about-item">
+                <strong>Peta & Batas Administratif</strong>
+                <p>
+                  Leaflet.js dengan peta dasar OpenStreetMap (OSM) dan poligon batas
+                  administratif Kota Cirebon beserta 5 kecamatan dari Overpass / Nominatim
+                  OSM.
+                </p>
+              </div>
+
+              <div className="about-item">
+                <strong>Alur Data & Otomasi Backend</strong>
+                <p>
+                  Google Forms → Google Sheets → Google Apps Script untuk ekstraksi koordinat
+                  tautan peta, validasi radius wilayah 45 km, serta penyaringan otomatis
+                  kolom pribadi (PII) sebelum dipublikasikan.
+                </p>
+              </div>
+
+              <div className="about-item">
+                <strong>Klasifikasi & Normalisasi AI</strong>
+                <p>
+                  Google Gemini API (<code>gemini-3.5-flash-lite</code>) digunakan untuk
+                  menyeragamkan pembagian kelurahan/kecamatan/kabupaten, kategori dugaan
+                  penyebab, objek terbakar, dan konversi taksiran kerugian Rupiah.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

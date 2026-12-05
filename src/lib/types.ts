@@ -44,6 +44,7 @@ export interface IncidentItem {
   penyebabRaw: string;
   penyebabRapih: CauseCategory | string;
   waktuKeTkpMenit: number | null;
+  durasiPemadamanMenit: number | null;
   durasi: string;
   unit: string;
   media: string;

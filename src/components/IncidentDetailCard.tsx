@@ -65,7 +65,7 @@ export default function IncidentDetailCard({
           </div>
         )}
 
-        <div className="detail-item">
+<div className="detail-item">
           <span className="detail-label">Waktu ke TKP</span>
           <span className="detail-val">
             {incident.waktuKeTkpMenit !== null ? `${incident.waktuKeTkpMenit} menit` : '-'}
@@ -73,7 +73,16 @@ export default function IncidentDetailCard({
         </div>
 
         <div className="detail-item">
-          <span className="detail-label">Durasi Penanganan</span>
+          <span className="detail-label">Durasi Pemadaman</span>
+          <span className="detail-val">
+            {incident.durasiPemadamanMenit !== null
+              ? `${incident.durasiPemadamanMenit} menit`
+              : incident.durasi}
+          </span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Total Penanganan</span>
           <span className="detail-val">{incident.durasi}</span>
         </div>
 

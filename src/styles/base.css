@@ -70,6 +70,9 @@ body {
   margin: 2px 0 0;
   font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-actions {
@@ -148,4 +151,12 @@ body {
   flex: 1;
   min-height: 420px;
   display: flex;
+}
+
+.topbar-btn--icon {
+  width: 34px;
+  padding: 0;
+  font-weight: 900;
+  font-size: 14px;
+  color: var(--accent-blue);
 }
