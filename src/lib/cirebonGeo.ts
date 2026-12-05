@@ -21,7 +21,7 @@ export interface AdminBoundaryCollection {
   features: AdminBoundaryFeature[];
 }
 
-const CACHE_KEY = 'firemap-cirebon-admin-boundaries-v2';
+const CACHE_KEY = 'firemap-cirebon-admin-boundaries-v3';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
 
 const KELURAHAN_TO_KEC_KOTA: Record<string, string> = {
@@ -56,7 +56,9 @@ function cleanRegionName(raw: string): string {
     .trim();
 }
 
-function stitchOuterWays(members: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }>): number[][][] {
+function stitchOuterWays(
+  members: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }>
+): number[][][] {
   const segments: number[][][] = [];
 
   members.forEach((m) => {
@@ -113,6 +115,110 @@ function stitchOuterWays(members: Array<{ role?: string; geometry?: Array<{ lat:
   return rings;
 }
 
+function parseElementsToFeatures(
+  elements: Array<{
+    tags?: Record<string, string>;
+    members?: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }>;
+  }>,
+  forcedLevel?: 'city' | 'kecamatan' | 'desa'
+): AdminBoundaryFeature[] {
+  const features: AdminBoundaryFeature[] = [];
+
+  elements.forEach((el) => {
+    const tags = el.tags || {};
+    const adminLevel = tags.admin_level;
+    const rawName = tags.name || tags['name:id'] || '';
+    if (!rawName || !el.members) return;
+
+    const rings = stitchOuterWays(el.members);
+    if (rings.length === 0) return;
+
+    const geometry =
+      rings.length === 1
+        ? { type: 'Polygon' as const, coordinates: [rings[0]] }
+        : {
+            type: 'MultiPolygon' as const,
+            coordinates: rings.map((r) => [r]),
+          };
+
+    const effectiveLevel =
+      forcedLevel ||
+      (adminLevel === '5'
+        ? 'city'
+        : adminLevel === '6'
+          ? 'kecamatan'
+          : adminLevel === '7'
+            ? 'desa'
+            : undefined);
+
+    if (effectiveLevel === 'city') {
+      features.push({
+        type: 'Feature',
+        properties: {
+          name: rawName,
+          level: 'city',
+          kabupaten: rawName,
+        },
+        geometry,
+      });
+    } else if (effectiveLevel === 'kecamatan') {
+      const kecName = cleanRegionName(rawName);
+      features.push({
+        type: 'Feature',
+        properties: {
+          name: kecName,
+          level: 'kecamatan',
+          kecamatan: kecName,
+        },
+        geometry,
+      });
+    } else if (effectiveLevel === 'desa') {
+      const desaName = cleanRegionName(rawName);
+      const mappedKec =
+        KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()] ||
+        cleanRegionName(tags['is_in:district'] || '');
+      const isKota = Boolean(KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()]);
+
+      features.push({
+        type: 'Feature',
+        properties: {
+          name: desaName,
+          level: 'desa',
+          kecamatan: mappedKec,
+          kabupaten: isKota ? 'Kota Cirebon' : 'Kab. Cirebon',
+        },
+        geometry,
+      });
+    }
+  });
+
+  return features;
+}
+
+async function loadFromStaticFiles(): Promise<AdminBoundaryFeature[]> {
+  const sources: Array<{ url: string; level: 'city' | 'kecamatan' | 'desa' }> = [
+    { url: '/geo/kota.json', level: 'city' },
+    { url: '/geo/kecamatan.json', level: 'kecamatan' },
+    { url: '/geo/kelurahan.json', level: 'desa' },
+  ];
+
+  const allFeatures: AdminBoundaryFeature[] = [];
+
+  for (const src of sources) {
+    try {
+      const res = await fetch(src.url, { cache: 'force-cache' });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const elements = Array.isArray(json?.elements) ? json.elements : [];
+      allFeatures.push(...parseElementsToFeatures(elements, src.level));
+    } catch {
+      // Lanjut ke file berikutnya
+    }
+  }
+
+  return allFeatures;
+}
+
 export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollection> {
   if (typeof window !== 'undefined') {
     try {
@@ -134,7 +240,27 @@ export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollect
     }
   }
 
-  // Ambil batas Kota Cirebon (admin_level 5), Kecamatan (6), dan Kelurahan/Desa (7) di area Cirebon
+  // 1. Utamakan file statis lokal di public/geo/*.json (0 ms, anti-429 & anti-CORS di Vercel)
+  const staticFeatures = await loadFromStaticFiles();
+  if (staticFeatures.length > 0) {
+    const collection: AdminBoundaryCollection = {
+      type: 'FeatureCollection',
+      features: staticFeatures,
+    };
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({ timestamp: Date.now(), data: collection })
+        );
+      } catch {
+        // Abaikan jika quota localStorage penuh
+      }
+    }
+    return collection;
+  }
+
+  // 2. Fallback ke Overpass jika file lokal tidak tersedia
   const overpassQuery = `
     [out:json][timeout:25];
     (
@@ -158,65 +284,7 @@ export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollect
 
     const json = await res.json();
     const elements = Array.isArray(json?.elements) ? json.elements : [];
-    const features: AdminBoundaryFeature[] = [];
-
-    elements.forEach((el: { tags?: Record<string, string>; members?: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }> }) => {
-      const tags = el.tags || {};
-      const adminLevel = tags.admin_level;
-      const rawName = tags.name || tags['name:id'] || '';
-      if (!rawName || !el.members) return;
-
-      const rings = stitchOuterWays(el.members);
-      if (rings.length === 0) return;
-
-      const geometry =
-        rings.length === 1
-          ? { type: 'Polygon' as const, coordinates: [rings[0]] }
-          : {
-              type: 'MultiPolygon' as const,
-              coordinates: rings.map((r) => [r]),
-            };
-
-      if (adminLevel === '5') {
-        features.push({
-          type: 'Feature',
-          properties: {
-            name: rawName,
-            level: 'city',
-            kabupaten: rawName,
-          },
-          geometry,
-        });
-      } else if (adminLevel === '6') {
-        const kecName = cleanRegionName(rawName);
-        features.push({
-          type: 'Feature',
-          properties: {
-            name: kecName,
-            level: 'kecamatan',
-            kecamatan: kecName,
-          },
-          geometry,
-        });
-      } else if (adminLevel === '7') {
-        const desaName = cleanRegionName(rawName);
-        const mappedKec =
-          KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()] ||
-          cleanRegionName(tags['is_in:district'] || '');
-        const isKota = Boolean(KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()]);
-
-        features.push({
-          type: 'Feature',
-          properties: {
-            name: desaName,
-            level: 'desa',
-            kecamatan: mappedKec,
-            kabupaten: isKota ? 'Kota Cirebon' : 'Kab. Cirebon',
-          },
-          geometry,
-        });
-      }
-    });
+    const features = parseElementsToFeatures(elements);
 
     const collection: AdminBoundaryCollection = {
       type: 'FeatureCollection',
