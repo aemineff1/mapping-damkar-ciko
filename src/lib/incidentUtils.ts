@@ -37,6 +37,77 @@ const KOTA_CIREBON_KECAMATAN = [
   'Pekalipan',
 ];
 
+const KAB_CIREBON_KECAMATAN = [
+  'Arjawinangun',
+  'Astanajapura',
+  'Babakan',
+  'Beber',
+  'Ciledug',
+  'Ciwaringin',
+  'Depok',
+  'Dukupuntang',
+  'Gebang',
+  'Gegesik',
+  'Gempol',
+  'Greged',
+  'Gunungjati',
+  'Jamblang',
+  'Kaliwedi',
+  'Kapetakan',
+  'Karangsembung',
+  'Karangwareng',
+  'Kedawung',
+  'Klangenan',
+  'Lemahabang',
+  'Losari',
+  'Mundu',
+  'Pabedilan',
+  'Pabuaran',
+  'Palimanan',
+  'Pangenan',
+  'Panguragan',
+  'Pasaleman',
+  'Plered',
+  'Plumbon',
+  'Sedong',
+  'Sumber',
+  'Suranenggala',
+  'Susukan',
+  'Susukanlebak',
+  'Talun',
+  'Tengah Tani',
+  'Waled',
+  'Weru',
+];
+
+const ADMIN_CANONICAL_MAP: Record<string, string> = {
+  'lemah wungku': 'Lemahwungkuk',
+  'lemah wungkuk': 'Lemahwungkuk',
+  'lemahwungku': 'Lemahwungkuk',
+  'lemahwungkuk': 'Lemahwungkuk',
+  'karyamula': 'Karyamulya',
+  'karya mulya': 'Karyamulya',
+  'karyamulya': 'Karyamulya',
+  'kebon baru': 'Kebonbaru',
+  'kebonbaru': 'Kebonbaru',
+  'kejaksaan': 'Kejaksan',
+  'kejaksan': 'Kejaksan',
+  'gunung jati': 'Gunungjati',
+  'gunungjati': 'Gunungjati',
+  'tengahtani': 'Tengah Tani',
+  'tengah tani': 'Tengah Tani',
+  'karang sembung': 'Karangsembung',
+  'karangsembung': 'Karangsembung',
+  'karang wareng': 'Karangwareng',
+  'karangwareng': 'Karangwareng',
+  'susukan lebak': 'Susukanlebak',
+  'susukanlebak': 'Susukanlebak',
+  'astana japura': 'Astanajapura',
+  'astanajapura': 'Astanajapura',
+  'lemah abang': 'Lemahabang',
+  'lemahabang': 'Lemahabang',
+};
+
 function toTitleCase(str: string): string {
   return str
     .toLowerCase()
@@ -46,25 +117,43 @@ function toTitleCase(str: string): string {
     .join(' ');
 }
 
+function normalizeProvinsiName(raw: string): string {
+  const cleaned = toTitleCase(String(raw || '').replace(/^provinsi\s+/i, '').trim());
+  if (!cleaned) return '';
+  if (/^west\s*java$/i.test(cleaned)) return 'Jawa Barat';
+  if (/^central\s*java$/i.test(cleaned)) return 'Jawa Tengah';
+  if (/^east\s*java$/i.test(cleaned)) return 'Jawa Timur';
+  if (/^special\s*capital\s*region\s*of\s*jakarta$/i.test(cleaned)) return 'DKI Jakarta';
+  return cleaned;
+}
+
 function cleanAdminName(raw: string, prefixPattern: RegExp): string {
   const cleaned = String(raw || '')
     .replace(/\(kab\.?\s*cirebon\)/gi, '')
     .replace(/\(kota\s*cirebon\)/gi, '')
     .replace(prefixPattern, '')
     .trim();
-  return cleaned ? toTitleCase(cleaned) : '';
+  if (!cleaned || /^(?:kel|kelurahan|desa|ds|kec|kecamatan)\.?$/i.test(cleaned)) {
+    return '';
+  }
+  const titled = toTitleCase(cleaned);
+  return ADMIN_CANONICAL_MAP[titled.toLowerCase()] || titled;
+}
+
+function extractDesaFromLokasi(lokasi: string): string {
+  const match = String(lokasi || '').match(
+    /\b(?:(?:kelurahan|desa|kel\.?|ds\.?)\s+)+([a-zA-Z\s]+?)(?=\s*(?:\d|,|\.|kec|kota|kab|prov|$))/i
+  );
+  if (!match) return '';
+  return cleanAdminName(match[1], /^(?:(?:kelurahan|kel\.?|desa|ds\.?)\s+)+/i);
 }
 
 function extractKecamatanFromLokasi(lokasi: string): string {
   const match = String(lokasi || '').match(
-    /\b(?:kecamatan|kec\.?)\s+([a-zA-Z\s]+?)(?=\s*(?:,|\.|kota|kab|prov|$))/i
+    /\b(?:(?:kecamatan|kec\.?)\s+)+([a-zA-Z\s]+?)(?=\s*(?:,|\.|kota|kab|prov|$))/i
   );
   if (!match) return '';
-  const candidate = toTitleCase(match[1].trim());
-  const validKota = KOTA_CIREBON_KECAMATAN.find(
-    (k) => k.toLowerCase() === candidate.toLowerCase()
-  );
-  return validKota || candidate;
+  return cleanAdminName(match[1], /^(?:(?:kecamatan|kec\.?)\s+)+/i);
 }
 
 function normalizeAdminHierarchy(
@@ -74,10 +163,10 @@ function normalizeAdminHierarchy(
   rawDesa: string,
   rawLokasi = ''
 ) {
-  let provinsi = toTitleCase(String(rawProv || '').trim());
+  let provinsi = normalizeProvinsiName(rawProv);
   let kabupaten = toTitleCase(String(rawKab || '').trim());
-  let kecamatan = cleanAdminName(rawKec, /^(kecamatan|kec\.?)\s+/i);
-  const desa = cleanAdminName(rawDesa, /^(kelurahan|kel\.?|desa|ds\.?)\s+/i);
+  let kecamatan = cleanAdminName(rawKec, /^(?:(?:kecamatan|kec\.?)\s+)+/i);
+  let desa = cleanAdminName(rawDesa, /^(?:(?:kelurahan|kel\.?|desa|ds\.?)\s+)+/i);
 
   // Blokir kata non-wilayah (misal "Residence", "Perumahan", "Blok") atau nama Kota/Kab
   if (
@@ -87,13 +176,26 @@ function normalizeAdminHierarchy(
     kecamatan = '';
   }
 
-  // Fallback: jika kecamatan kosong/ngaco, ambil dari teks Lokasi Kejadian (misal "Kec. Harjamukti")
+  // Fallback: jika kecamatan atau desa kosong/ngaco, ambil dari teks Lokasi Kejadian
   if (!kecamatan && rawLokasi) {
     kecamatan = extractKecamatanFromLokasi(rawLokasi);
+  }
+  if (!desa && rawLokasi) {
+    desa = extractDesaFromLokasi(rawLokasi);
+  }
+
+  if (kecamatan && ADMIN_CANONICAL_MAP[kecamatan.toLowerCase()]) {
+    kecamatan = ADMIN_CANONICAL_MAP[kecamatan.toLowerCase()];
   }
 
   if (kecamatan && KOTA_CIREBON_KECAMATAN.some((k) => k.toLowerCase() === kecamatan.toLowerCase())) {
     kabupaten = 'Kota Cirebon';
+    if (!provinsi) provinsi = 'Jawa Barat';
+  } else if (
+    kecamatan &&
+    KAB_CIREBON_KECAMATAN.some((k) => k.toLowerCase() === kecamatan.toLowerCase())
+  ) {
+    kabupaten = 'Kabupaten Cirebon';
     if (!provinsi) provinsi = 'Jawa Barat';
   } else if (/kab/i.test(kabupaten) && /cirebon/i.test(kabupaten)) {
     kabupaten = 'Kabupaten Cirebon';
@@ -299,11 +401,14 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
   const rawObject = pickCol(row, ['Objek yang terbakar', 'Objek Terbakar', 'Objek']) || '-';
   const aiObject = pickCol(row, ['Objek_Rapih']);
 
+  const lokasiRaw = pickCol(row, ['Lokasi Kejadian', 'Alamat']) || '-';
+
   const admin = normalizeAdminHierarchy(
     pickCol(row, ['Provinsi']),
     pickCol(row, ['Kabupaten_Kota']),
     pickCol(row, ['Kecamatan']),
-    pickCol(row, ['Desa_Kelurahan'])
+    pickCol(row, ['Desa_Kelurahan']),
+    lokasiRaw
   );
 
   const rawKerugianText = pickCol(row, ['Taksiran Kerugian', 'Kerugian'])
@@ -393,7 +498,7 @@ export function mapSheetRowToIncident(row: Record<string, string>, index: number
     pukulFormatted: formatWibTime(pukul),
     year,
     month,
-    lokasi: pickCol(row, ['Lokasi Kejadian', 'Alamat']) || '-',
+    lokasi: lokasiRaw,
     mapsUrl: pickCol(row, ['Google Maps', 'Link Google Maps']),
     provinsi: admin.provinsi,
     kabupaten: admin.kabupaten,

@@ -1,10 +1,15 @@
+export type AdminBoundaryLevel = 'city' | 'kecamatan' | 'desa';
+
+export interface AdminBoundaryProperties {
+  name: string;
+  level: AdminBoundaryLevel;
+  kecamatan?: string;
+  kabupaten?: string;
+}
+
 export interface AdminBoundaryFeature {
   type: 'Feature';
-  properties: {
-    name: string;
-    level: 'city' | 'kecamatan';
-    kecamatan?: string;
-  };
+  properties: AdminBoundaryProperties;
   geometry: {
     type: 'Polygon' | 'MultiPolygon';
     coordinates: number[][][] | number[][][][];
@@ -16,70 +21,81 @@ export interface AdminBoundaryCollection {
   features: AdminBoundaryFeature[];
 }
 
-const CACHE_KEY = 'cirebon_admin_boundaries_v1';
+const CACHE_KEY = 'firemap-cirebon-admin-boundaries-v2';
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
 
-const TARGET_KECAMATAN = [
-  'Harjamukti',
-  'Kejaksan',
-  'Kesambi',
-  'Lemahwungkuk',
-  'Pekalipan',
-];
+const KELURAHAN_TO_KEC_KOTA: Record<string, string> = {
+  kesambi: 'Kesambi',
+  drajat: 'Kesambi',
+  karyamulya: 'Kesambi',
+  pekiringan: 'Kesambi',
+  sunyaragi: 'Kesambi',
+  harjamukti: 'Harjamukti',
+  argasunya: 'Harjamukti',
+  kalijaga: 'Harjamukti',
+  kecapi: 'Harjamukti',
+  larangan: 'Harjamukti',
+  kejaksan: 'Kejaksan',
+  kebonbaru: 'Kejaksan',
+  'kebon baru': 'Kejaksan',
+  kesenden: 'Kejaksan',
+  sukapura: 'Kejaksan',
+  lemahwungkuk: 'Lemahwungkuk',
+  kasepuhan: 'Lemahwungkuk',
+  panjunan: 'Lemahwungkuk',
+  pegambiran: 'Lemahwungkuk',
+  pekalipan: 'Pekalipan',
+  jagasatru: 'Pekalipan',
+  pulasaren: 'Pekalipan',
+  pekalangan: 'Pekalipan',
+};
 
-function normalizeKecName(raw: string): string {
-  const cleaned = raw
-    .replace(/^(?:kecamatan|kec\.?)\s+/i, '')
-    .replace(/\s+(?:kota\s+)?cirebon$/i, '')
+function cleanRegionName(raw: string): string {
+  return String(raw || '')
+    .replace(/^(?:Kota|Kabupaten|Kab\.?|Kecamatan|Kec\.?|Kelurahan|Kel\.?|Desa)\s+/i, '')
     .trim();
-  const found = TARGET_KECAMATAN.find(
-    (k) => k.toLowerCase() === cleaned.toLowerCase()
-  );
-  return found || cleaned;
 }
 
-function sameCoord(a: number[], b: number[]): boolean {
-  return Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
-}
+function stitchOuterWays(members: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }>): number[][][] {
+  const segments: number[][][] = [];
 
-function stitchWaysToRings(ways: number[][][]): number[][][] {
-  const pool = ways.map((w) => [...w]).filter((w) => w.length >= 2);
+  members.forEach((m) => {
+    if (m.role !== 'outer' || !Array.isArray(m.geometry) || m.geometry.length < 2) return;
+    const coords = m.geometry.map((pt) => [pt.lon, pt.lat]);
+    segments.push(coords);
+  });
+
+  if (segments.length === 0) return [];
+
   const rings: number[][][] = [];
+  const used = new Array(segments.length).fill(false);
 
-  while (pool.length > 0) {
-    const ring = pool.shift()!;
+  const isSamePt = (a: number[], b: number[]) =>
+    Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+
+  for (let i = 0; i < segments.length; i++) {
+    if (used[i]) continue;
+    used[i] = true;
+    const ring = [...segments[i]];
+
     let extended = true;
-
-    while (extended && !sameCoord(ring[0], ring[ring.length - 1])) {
+    while (extended && !isSamePt(ring[0], ring[ring.length - 1])) {
       extended = false;
-      const head = ring[0];
       const tail = ring[ring.length - 1];
 
-      for (let i = 0; i < pool.length; i++) {
-        const seg = pool[i];
-        const segStart = seg[0];
-        const segEnd = seg[seg.length - 1];
-
-        if (sameCoord(tail, segStart)) {
-          ring.push(...seg.slice(1));
-          pool.splice(i, 1);
+      for (let j = 0; j < segments.length; j++) {
+        if (used[j]) continue;
+        const cand = segments[j];
+        if (isSamePt(tail, cand[0])) {
+          ring.push(...cand.slice(1));
+          used[j] = true;
           extended = true;
           break;
         }
-        if (sameCoord(tail, segEnd)) {
-          ring.push(...[...seg].reverse().slice(1));
-          pool.splice(i, 1);
-          extended = true;
-          break;
-        }
-        if (sameCoord(head, segEnd)) {
-          ring.unshift(...seg.slice(0, -1));
-          pool.splice(i, 1);
-          extended = true;
-          break;
-        }
-        if (sameCoord(head, segStart)) {
-          ring.unshift(...[...seg].reverse().slice(0, -1));
-          pool.splice(i, 1);
+        if (isSamePt(tail, cand[cand.length - 1])) {
+          const rev = [...cand].reverse();
+          ring.push(...rev.slice(1));
+          used[j] = true;
           extended = true;
           break;
         }
@@ -87,7 +103,7 @@ function stitchWaysToRings(ways: number[][][]): number[][][] {
     }
 
     if (ring.length >= 4) {
-      if (!sameCoord(ring[0], ring[ring.length - 1])) {
+      if (!isSamePt(ring[0], ring[ring.length - 1])) {
         ring.push([...ring[0]]);
       }
       rings.push(ring);
@@ -97,150 +113,129 @@ function stitchWaysToRings(ways: number[][][]): number[][][] {
   return rings;
 }
 
-async function fetchFromOverpass(): Promise<AdminBoundaryFeature[]> {
-  const query = `
+export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollection> {
+  if (typeof window !== 'undefined') {
+    try {
+      const rawCache = localStorage.getItem(CACHE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache) as {
+          timestamp: number;
+          data: AdminBoundaryCollection;
+        };
+        if (
+          parsed?.data?.features?.length > 0 &&
+          Date.now() - parsed.timestamp < CACHE_TTL_MS
+        ) {
+          return parsed.data;
+        }
+      }
+    } catch {
+      // Abaikan error storage
+    }
+  }
+
+  // Ambil batas Kota Cirebon (admin_level 5), Kecamatan (6), dan Kelurahan/Desa (7) di area Cirebon
+  const overpassQuery = `
     [out:json][timeout:25];
-    area["name"="Kota Cirebon"]["boundary"="administrative"]->.cityArea;
     (
-      relation["name"="Kota Cirebon"]["boundary"="administrative"]["admin_level"="6"];
-      relation(area.cityArea)["boundary"="administrative"]["admin_level"="7"];
+      relation["boundary"="administrative"]["admin_level"="5"]["name"~"Kota Cirebon",i];
+      relation["boundary"="administrative"]["admin_level"="6"](-6.82,108.45,-6.66,108.62);
+      relation["boundary"="administrative"]["admin_level"="7"](-6.82,108.45,-6.66,108.62);
     );
     out geom;
   `;
 
-  const res = await fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `data=${encodeURIComponent(query)}`,
-  });
+  try {
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(overpassQuery)}`,
+    });
 
-  if (!res.ok) return [];
-  const data = await res.json();
-  const elements = Array.isArray(data?.elements) ? data.elements : [];
-  const features: AdminBoundaryFeature[] = [];
-
-  for (const el of elements) {
-    if (el.type !== 'relation' || !Array.isArray(el.members)) continue;
-    const rawName: string = el.tags?.name || '';
-    const adminLevel: string = String(el.tags?.admin_level || '');
-
-    const outerWays: number[][][] = [];
-    for (const m of el.members) {
-      if (m.type === 'way' && m.role === 'outer' && Array.isArray(m.geometry)) {
-        outerWays.push(m.geometry.map((pt: { lat: number; lon: number }) => [pt.lon, pt.lat]));
-      }
+    if (!res.ok) {
+      throw new Error(`Overpass HTTP ${res.status}`);
     }
 
-    const rings = stitchWaysToRings(outerWays);
-    if (rings.length === 0) continue;
+    const json = await res.json();
+    const elements = Array.isArray(json?.elements) ? json.elements : [];
+    const features: AdminBoundaryFeature[] = [];
 
-    const isCity = adminLevel === '6' || /^kota\s+cirebon$/i.test(rawName);
-    const kecName = isCity ? undefined : normalizeKecName(rawName);
+    elements.forEach((el: { tags?: Record<string, string>; members?: Array<{ role?: string; geometry?: Array<{ lat: number; lon: number }> }> }) => {
+      const tags = el.tags || {};
+      const adminLevel = tags.admin_level;
+      const rawName = tags.name || tags['name:id'] || '';
+      if (!rawName || !el.members) return;
 
-    features.push({
-      type: 'Feature',
-      properties: {
-        name: isCity ? 'Kota Cirebon' : `Kecamatan ${kecName}`,
-        level: isCity ? 'city' : 'kecamatan',
-        kecamatan: kecName,
-      },
-      geometry:
+      const rings = stitchOuterWays(el.members);
+      if (rings.length === 0) return;
+
+      const geometry =
         rings.length === 1
-          ? { type: 'Polygon', coordinates: [rings[0]] }
-          : { type: 'MultiPolygon', coordinates: rings.map((r) => [r]) },
-    });
-  }
+          ? { type: 'Polygon' as const, coordinates: [rings[0]] }
+          : {
+              type: 'MultiPolygon' as const,
+              coordinates: rings.map((r) => [r]),
+            };
 
-  return features;
-}
+      if (adminLevel === '5') {
+        features.push({
+          type: 'Feature',
+          properties: {
+            name: rawName,
+            level: 'city',
+            kabupaten: rawName,
+          },
+          geometry,
+        });
+      } else if (adminLevel === '6') {
+        const kecName = cleanRegionName(rawName);
+        features.push({
+          type: 'Feature',
+          properties: {
+            name: kecName,
+            level: 'kecamatan',
+            kecamatan: kecName,
+          },
+          geometry,
+        });
+      } else if (adminLevel === '7') {
+        const desaName = cleanRegionName(rawName);
+        const mappedKec =
+          KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()] ||
+          cleanRegionName(tags['is_in:district'] || '');
+        const isKota = Boolean(KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()]);
 
-async function fetchSingleNominatim(
-  query: string,
-  level: 'city' | 'kecamatan',
-  kecamatan?: string
-): Promise<AdminBoundaryFeature | null> {
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=geojson&polygon_geojson=1&limit=1&q=${encodeURIComponent(
-      query
-    )}`;
-    const res = await fetch(url, {
-      headers: { 'Accept-Language': 'id' },
-    });
-    if (!res.ok) return null;
-    const geo = await res.json();
-    const feat = geo?.features?.[0];
-    if (
-      !feat?.geometry ||
-      (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon')
-    ) {
-      return null;
-    }
-    return {
-      type: 'Feature',
-      properties: {
-        name: level === 'city' ? 'Kota Cirebon' : `Kecamatan ${kecamatan}`,
-        level,
-        kecamatan,
-      },
-      geometry: feat.geometry,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollection> {
-  if (typeof window !== 'undefined') {
-    try {
-      const cached = localStorage.getItem(CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as AdminBoundaryCollection;
-        if (Array.isArray(parsed?.features) && parsed.features.length >= 5) {
-          return parsed;
-        }
+        features.push({
+          type: 'Feature',
+          properties: {
+            name: desaName,
+            level: 'desa',
+            kecamatan: mappedKec,
+            kabupaten: isKota ? 'Kota Cirebon' : 'Kab. Cirebon',
+          },
+          geometry,
+        });
       }
-    } catch {}
-  }
+    });
 
-  let features: AdminBoundaryFeature[] = [];
-  try {
-    features = await fetchFromOverpass();
-  } catch {}
+    const collection: AdminBoundaryCollection = {
+      type: 'FeatureCollection',
+      features,
+    };
 
-  // Lengkapi jika ada batas yang belum terambil dari Overpass
-  const hasCity = features.some((f) => f.properties.level === 'city');
-  if (!hasCity) {
-    const cityFeat = await fetchSingleNominatim(
-      'Kota Cirebon, Jawa Barat, Indonesia',
-      'city'
-    );
-    if (cityFeat) features.push(cityFeat);
-  }
-
-  for (const kec of TARGET_KECAMATAN) {
-    const exists = features.some(
-      (f) => f.properties.kecamatan?.toLowerCase() === kec.toLowerCase()
-    );
-    if (!exists) {
-      const kecFeat = await fetchSingleNominatim(
-        `Kecamatan ${kec}, Kota Cirebon, Jawa Barat`,
-        'kecamatan',
-        kec
-      );
-      if (kecFeat) features.push(kecFeat);
+    if (typeof window !== 'undefined' && features.length > 0) {
+      try {
+        localStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({ timestamp: Date.now(), data: collection })
+        );
+      } catch {
+        // Abaikan jika quota localStorage penuh
+      }
     }
+
+    return collection;
+  } catch {
+    return { type: 'FeatureCollection', features: [] };
   }
-
-  const collection: AdminBoundaryCollection = {
-    type: 'FeatureCollection',
-    features,
-  };
-
-  if (typeof window !== 'undefined' && features.length > 0) {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(collection));
-    } catch {}
-  }
-
-  return collection;
 }

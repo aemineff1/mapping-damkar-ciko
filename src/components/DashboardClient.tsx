@@ -33,6 +33,7 @@ export default function DashboardClient({
     incident: IncidentItem;
     nonce: number;
   } | null>(null);
+  const [resetViewNonce, setResetViewNonce] = useState(0);
   const [aboutOpen, setAboutOpen] = useState(false);
 
   const [filters, setFilters] = useState<IncidentFilterState>({
@@ -79,16 +80,79 @@ export default function DashboardClient({
     });
   };
 
-  const handleMapSelectKecamatan = useCallback((kecName: string) => {
-    setSelectedIncident(null);
+  const handleMapSelectKabupaten = (kabupaten: string) => {
     setFilters((prev) => ({
       ...prev,
-      province: kecName ? 'Jawa Barat' : '',
-      kabupaten: kecName ? 'Kota Cirebon' : '',
-      kecamatan: kecName,
+      province: kabupaten ? 'Jawa Barat' : prev.province,
+      kabupaten,
+      kecamatan: '',
       desa: '',
     }));
-  }, []);
+  };
+
+  const handleMapSelectKecamatan = (kecamatan: string) => {
+    setFilters((prev) => {
+      if (!kecamatan) {
+        return { ...prev, kecamatan: '', desa: '' };
+      }
+      const matched = filtered.find(
+        (i) => i.kecamatan.toLowerCase() === kecamatan.toLowerCase()
+      );
+      return {
+        ...prev,
+        province: 'Jawa Barat',
+        kabupaten: matched?.kabupaten || prev.kabupaten,
+        kecamatan,
+        desa: '',
+      };
+    });
+  };
+
+  const handleMapSelectDesa = (
+    desa: string,
+    kecamatan?: string,
+    kabupaten?: string
+  ) => {
+    setFilters((prev) => {
+      if (!desa) {
+        return { ...prev, desa: '' };
+      }
+      const matched = initialIncidents.find(
+        (i) => i.desa.toLowerCase() === desa.toLowerCase()
+      );
+      return {
+        ...prev,
+        province: 'Jawa Barat',
+        kabupaten: matched?.kabupaten || kabupaten || prev.kabupaten,
+        kecamatan: matched?.kecamatan || kecamatan || prev.kecamatan,
+        desa,
+      };
+    });
+  };
+
+  const handleZoomOutClearFilter = useCallback(
+    (level: 'desa' | 'kecamatan' | 'kabupaten') => {
+      setFilters((prev) => {
+        if (level === 'desa') {
+          if (!prev.desa) return prev;
+          return { ...prev, desa: '' };
+        }
+        if (level === 'kecamatan') {
+          if (!prev.kecamatan && !prev.desa) return prev;
+          return { ...prev, kecamatan: '', desa: '' };
+        }
+        if (!prev.kabupaten && !prev.kecamatan && !prev.desa) return prev;
+        return {
+          ...prev,
+          province: '',
+          kabupaten: '',
+          kecamatan: '',
+          desa: '',
+        };
+      });
+    },
+    []
+  );
 
   const handleZoomToIncident = useCallback((item: IncidentItem) => {
     setSelectedIncident(item);
@@ -182,8 +246,23 @@ export default function DashboardClient({
             filteredIncidents={filtered}
             filters={filters}
             onChange={(next) => {
+              const isResetAll =
+                !next.year &&
+                !next.month &&
+                !next.province &&
+                !next.kabupaten &&
+                !next.kecamatan &&
+                !next.desa &&
+                !next.cause &&
+                !next.object &&
+                next.lossMode === 'all';
+
               setFilters(next);
               setSelectedIncident(null);
+
+              if (isResetAll) {
+                setResetViewNonce((n) => n + 1);
+              }
             }}
             onZoomToIncident={handleZoomToIncident}
           />
@@ -201,10 +280,15 @@ export default function DashboardClient({
               incidents={filtered}
               selectedIncident={selectedIncident}
               focusRequest={focusRequest}
+              resetViewNonce={resetViewNonce}
               activeKecamatan={filters.kecamatan}
+              activeDesa={filters.desa}
               theme={theme}
               onSelectIncident={(item) => setSelectedIncident(item)}
               onSelectKecamatan={handleMapSelectKecamatan}
+              onSelectKabupaten={handleMapSelectKabupaten}
+              onSelectDesa={handleMapSelectDesa}
+              onZoomOutClearFilter={handleZoomOutClearFilter}
             />
           </div>
 

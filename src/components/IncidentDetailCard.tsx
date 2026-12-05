@@ -15,11 +15,11 @@ export default function IncidentDetailCard({
 }: IncidentDetailCardProps) {
   if (!incident) return null;
 
-  const mapsLink =
-    incident.mapsUrl && /^https?:\/\//i.test(incident.mapsUrl)
+    const mapsLink =
+    incident.lat !== null && incident.lng !== null
+      ? `https://www.google.com/maps/search/?api=1&query=${incident.lat},${incident.lng}`
+      : incident.mapsUrl && /^https?:\/\//i.test(incident.mapsUrl)
       ? incident.mapsUrl
-      : incident.lat !== null && incident.lng !== null
-      ? `https://www.google.com/maps?q=${incident.lat},${incident.lng}`
       : '';
 
   const lossDisplay = incident.hasKerugian

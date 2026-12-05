@@ -276,3 +276,79 @@
   background: #dc2626;
   border: 3px solid #000000;
 }
+
+/* Segmented control pengelompokan wilayah */
+.map-group-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface-card, rgba(255, 255, 255, 0.94));
+  border: 1px solid var(--border-subtle, rgba(15, 23, 42, 0.14));
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(8px);
+}
+
+.map-group-segmented .map-chip-btn {
+  border: none;
+  box-shadow: none;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Marker pill kelompok wilayah */
+.region-cluster-wrapper {
+  background: transparent !important;
+  border: none !important;
+}
+
+.region-cluster-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.35);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.region-cluster-pill:hover {
+  transform: translate(-50%, -52%) scale(1.05);
+  background: #0f172a;
+}
+
+.region-cluster-pill--selected {
+  background: #991b1b;
+  border-color: #fde047;
+}
+
+.region-cluster-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.region-cluster-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
