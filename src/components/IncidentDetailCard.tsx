@@ -1,0 +1,133 @@
+'use client';
+
+import React from 'react';
+import { IncidentItem } from '@/lib/types';
+import { formatShortRupiah } from '@/lib/incidentUtils';
+
+interface IncidentDetailCardProps {
+  incident: IncidentItem | null;
+  onClose: () => void;
+}
+
+export default function IncidentDetailCard({
+  incident,
+  onClose,
+}: IncidentDetailCardProps) {
+  if (!incident) return null;
+
+  const mapsLink =
+    incident.mapsUrl && /^https?:\/\//i.test(incident.mapsUrl)
+      ? incident.mapsUrl
+      : incident.lat !== null && incident.lng !== null
+      ? `https://www.google.com/maps?q=${incident.lat},${incident.lng}`
+      : '';
+
+  const lossDisplay = incident.hasKerugian
+    ? formatShortRupiah(incident.kerugianNominal)
+    : incident.kerugianText;
+
+  return (
+    <aside className="detail-drawer" aria-label="Detail Kejadian">
+      <div className="detail-header">
+        <div>
+          <div className="detail-kicker">
+            {incident.hari ? `${incident.hari}, ` : ''}
+            {incident.tanggalFormatted} • {incident.pukulFormatted}
+          </div>
+          <h2 className="detail-title">{incident.objek}</h2>
+        </div>
+
+        <button
+          type="button"
+          className="detail-close-btn"
+          onClick={onClose}
+          aria-label="Tutup Detail"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div className="detail-badges">
+        <span className="detail-pill detail-pill--cause">{incident.penyebabRapih}</span>
+        <span className="detail-pill">{incident.objekRapih}</span>
+      </div>
+
+      <div className="detail-grid">
+        <div className="detail-item detail-item--full">
+          <span className="detail-label">Lokasi Kejadian</span>
+          <span className="detail-val">{incident.lokasi}</span>
+        </div>
+
+        {incident.wilayahRingkas && (
+          <div className="detail-item detail-item--full">
+            <span className="detail-label">Wilayah Administratif</span>
+            <span className="detail-val">{incident.wilayahRingkas}</span>
+          </div>
+        )}
+
+        <div className="detail-item">
+          <span className="detail-label">Waktu ke TKP</span>
+          <span className="detail-val">
+            {incident.waktuKeTkpMenit !== null ? `${incident.waktuKeTkpMenit} menit` : '-'}
+          </span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Durasi Penanganan</span>
+          <span className="detail-val">{incident.durasi}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Taksiran Kerugian</span>
+          <span className="detail-val detail-val--loss">{lossDisplay}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Luas Terbakar</span>
+          <span className="detail-val">{incident.luas}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Unit / Armada</span>
+          <span className="detail-val">{incident.unit}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Media Pemadam</span>
+          <span className="detail-val">{incident.media}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Peleton / Regu</span>
+          <span className="detail-val">{incident.peleton}</span>
+        </div>
+
+        <div className="detail-item">
+          <span className="detail-label">Jumlah Personel</span>
+          <span className="detail-val">{incident.jumlahPersonel}</span>
+        </div>
+
+        <div className="detail-item detail-item--full">
+          <span className="detail-label">Timeline Respons</span>
+          <span className="detail-val">{incident.timeline}</span>
+        </div>
+
+        <div className="detail-item detail-item--full">
+          <span className="detail-label">Unsur Eksternal</span>
+          <span className="detail-val">{incident.unsurEksternal}</span>
+        </div>
+      </div>
+
+      {mapsLink && (
+        <a
+          href={mapsLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="detail-maps-link"
+        >
+          Buka Lokasi di Google Maps ↗
+        </a>
+      )}
+    </aside>
+  );
+}
