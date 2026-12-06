@@ -117,11 +117,44 @@ body {
 }
 
 .error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
   padding: 10px 16px;
   background-color: #fef2f2;
   color: #991b1b;
   border-bottom: 1px solid #fecaca;
   font-size: 13px;
+}
+
+[data-theme='dark'] .error-banner {
+  background-color: #450a0a;
+  color: #fecaca;
+  border-bottom-color: #7f1d1d;
+}
+
+.error-banner-retry {
+  min-height: 36px;
+  padding: 0 14px;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.error-banner-retry:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.error-banner-retry:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .workspace {
@@ -148,7 +181,7 @@ body {
 
 @media (min-width: 1024px) {
   .sidebar-panel {
-    width: 390px;
+    width: clamp(340px, 26vw, 460px);
     flex-shrink: 0;
     border-bottom: none;
     border-right: 1px solid var(--border-color);

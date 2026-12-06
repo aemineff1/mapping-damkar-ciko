@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DASHBOARD_CONFIG } from '@/lib/config';
@@ -9,6 +9,9 @@ import { filterIncidents } from '@/lib/incidentUtils';
 import IncidentFilters from './IncidentFilters';
 import IncidentList from './IncidentList';
 import IncidentDetailCard from './IncidentDetailCard';
+import StatsSummary from './StatsSummary';
+import { useDialogA11y } from '@/lib/useDialogA11y';
+import { useIncidentRankings } from '@/lib/useIncidentRankings';
 
 const IncidentMap = dynamic(() => import('./IncidentMap'), {
   ssr: false,
@@ -103,45 +106,35 @@ export default function DashboardClient({
 
   const [filters, setFilters] = useState<IncidentFilterState>(EMPTY_FILTERS);
 
+  const aboutRef = useRef<HTMLDivElement>(null);
+  const aboutTitleId = useId();
+  useDialogA11y(aboutOpen, () => setAboutOpen(false), aboutRef);
+
+  // Tema awal sudah diterapkan oleh skrip di layout.tsx (sebelum render). Di sini state
+  // React cukup disinkronkan dengan atribut yang sudah terpasang.
   useEffect(() => {
-    const saved = localStorage.getItem('damkar-theme');
-    if (saved === 'light' || saved === 'dark') {
-      setTheme(saved);
-      document.documentElement.setAttribute('data-theme', saved);
-    } else {
-      document.documentElement.setAttribute('data-theme', DASHBOARD_CONFIG.defaultTheme);
-    }
+    const applied = document.documentElement.getAttribute('data-theme');
+    setTheme(applied === 'dark' ? 'dark' : 'light');
   }, []);
 
-  useEffect(() => {
-    if (!aboutOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAboutOpen(false);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [aboutOpen]);
-
+  // Escape & focus-trap filter sheet ditangani di IncidentFilters (useDialogA11y).
   useEffect(() => {
     if (!filterSheetOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFilterSheetOpen(false);
-    };
     const handleResize = () => {
       if (window.innerWidth >= 1024) setFilterSheetOpen(false);
     };
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', handleResize);
-    };
+    return () => window.removeEventListener('resize', handleResize);
   }, [filterSheetOpen]);
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
-    localStorage.setItem('damkar-theme', next);
+    try {
+      localStorage.setItem('damkar-theme', next);
+    } catch {
+      /* penyimpanan diblokir (mis. mode privat): tema tetap berlaku untuk sesi ini */
+    }
     document.documentElement.setAttribute('data-theme', next);
   };
 
@@ -248,33 +241,28 @@ export default function DashboardClient({
     [initialIncidents, filters]
   );
 
-  const mobileSummary = useMemo(() => {
-    const kecMap = new Map<string, number>();
-    const causeMap = new Map<string, number>();
+  // Peringkat dihitung sekali dan dipakai bersama KPI (IncidentFilters) & ringkasan Top 3 ini.
+  const rankings = useIncidentRankings(initialIncidents, filtered, filters);
 
-    filtered.forEach((item) => {
-      const kec = (item.kecamatan || '').trim();
-      if (kec) kecMap.set(kec, (kecMap.get(kec) || 0) + 1);
-
-      const cause = (item.penyebabRapih || '').trim();
-      if (cause) causeMap.set(cause, (causeMap.get(cause) || 0) + 1);
-    });
-
-    const topKec = Array.from(kecMap.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3);
-
-    const topCauses = Array.from(causeMap.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3);
+  const topSummary = useMemo(() => {
+    const topKec = rankings.kecRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
+    const topDesa = rankings.desaRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
+    const topCauses = rankings.causeRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
 
     return {
       topKec,
       maxKec: topKec[0]?.[1] || 1,
+      topDesa,
+      maxDesa: topDesa[0]?.[1] || 1,
       topCauses,
       maxCause: topCauses[0]?.[1] || 1,
     };
-  }, [filtered]);
+  }, [rankings]);
+
+  const hasTopSummary =
+    topSummary.topKec.length > 0 ||
+    topSummary.topDesa.length > 0 ||
+    topSummary.topCauses.length > 0;
 
   const statsHeader = useMemo(() => {
     const inArea = initialIncidents.filter((i) => i.isInServiceArea).length;
@@ -380,7 +368,17 @@ export default function DashboardClient({
 
       {fetchError && (
         <div className="error-banner" role="alert">
-          <strong>Gagal Memuat Data:</strong> {fetchError}
+          <span>
+            <strong>Gagal Memuat Data:</strong> {fetchError}
+          </span>
+          <button
+            type="button"
+            className="error-banner-retry"
+            onClick={handleRefresh}
+            disabled={isPending}
+          >
+            {isPending ? 'Memuat…' : 'Coba lagi'}
+          </button>
         </div>
       )}
 
@@ -403,7 +401,9 @@ export default function DashboardClient({
             ↻ Reset
           </button>
         )}
-        <span className="toolbar-count">{filtered.length} kejadian</span>
+        <span className="toolbar-count" role="status">
+          {filtered.length} kejadian
+        </span>
       </div>
 
       <div className="workspace" data-tab={mobileTab}>
@@ -414,63 +414,24 @@ export default function DashboardClient({
               allIncidents={initialIncidents}
               filteredIncidents={filtered}
               filters={filters}
+              rankings={rankings}
               onChange={applyFilters}
               sheetOpen={filterSheetOpen}
               onSheetOpenChange={setFilterSheetOpen}
               onZoomToIncident={handleZoomToIncident}
             />
 
-            {/* Ringkasan mini khusus tab Statistik mobile/tablet (< 1024px) */}
-            {(mobileSummary.topKec.length > 0 || mobileSummary.topCauses.length > 0) && (
-              <div className="mobile-stats-summary">
-                {mobileSummary.topKec.length > 0 && (
-                  <section className="mobile-summary-card" aria-label="Top 3 Kecamatan">
-                    <h3 className="mobile-summary-title">Top 3 Kecamatan</h3>
-                    <div className="mobile-summary-list">
-                      {mobileSummary.topKec.map(([name, count]) => (
-                        <div key={name} className="mobile-summary-row">
-                          <div className="mobile-summary-meta">
-                            <span className="mobile-summary-name">{name}</span>
-                            <span className="mobile-summary-val">{count} kejadian</span>
-                          </div>
-                          <div className="mobile-summary-track">
-                            <div
-                              className="mobile-summary-fill"
-                              style={{
-                                width: `${Math.round((count / mobileSummary.maxKec) * 100)}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
+            {hasTopSummary && (
+              <>
+                {/* Mobile/tablet (< 1024px): selalu terbuka di tab Statistik */}
+                <StatsSummary summary={topSummary} className="mobile-stats-summary" />
 
-                {mobileSummary.topCauses.length > 0 && (
-                  <section className="mobile-summary-card" aria-label="Penyebab Dominan">
-                    <h3 className="mobile-summary-title">Penyebab Dominan</h3>
-                    <div className="mobile-summary-list">
-                      {mobileSummary.topCauses.map(([name, count]) => (
-                        <div key={name} className="mobile-summary-row">
-                          <div className="mobile-summary-meta">
-                            <span className="mobile-summary-name">{name}</span>
-                            <span className="mobile-summary-val">{count} kejadian</span>
-                          </div>
-                          <div className="mobile-summary-track">
-                            <div
-                              className="mobile-summary-fill mobile-summary-fill--amber"
-                              style={{
-                                width: `${Math.round((count / mobileSummary.maxCause) * 100)}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-              </div>
+                {/* Desktop (≥ 1024px): panel lipat agar sidebar tidak penuh */}
+                <details className="desktop-stats-summary">
+                  <summary>Ringkasan Top 3</summary>
+                  <StatsSummary summary={topSummary} className="stats-summary-body" />
+                </details>
+              </>
             )}
           </div>
 
@@ -527,16 +488,20 @@ export default function DashboardClient({
 
       {/* Modal Info Sistem ("i") */}
       {aboutOpen && (
-        <div
-          className="kpi-modal-backdrop"
-          onClick={() => setAboutOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Tentang Situs"
-        >
-          <div className="kpi-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="kpi-modal-backdrop" onClick={() => setAboutOpen(false)}>
+          <div
+            ref={aboutRef}
+            className="kpi-modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={aboutTitleId}
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="kpi-modal-header">
-              <h3 className="kpi-modal-title">Tentang Situs & Arsitektur Sistem</h3>
+              <h3 id={aboutTitleId} className="kpi-modal-title">
+                Tentang Situs & Arsitektur Sistem
+              </h3>
               <button
                 type="button"
                 className="detail-close-btn"

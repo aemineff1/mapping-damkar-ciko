@@ -14,6 +14,10 @@
   --accent-red: #dc2626;
   --accent-amber: #b45309;
   --accent-blue: #2563eb;
+  /* Latar tombol/badge dengan teks putih: harus tetap ≥ 4.5:1 di kedua tema */
+  --accent-blue-solid: #2563eb;
+  /* Teks kecil berwarna biru di atas permukaan: ≥ 4.5:1 di kedua tema */
+  --accent-blue-text: #2563eb;
   --accent-emerald: #047857;
 
   --shadow-lg: 0 10px 25px -5px rgba(15, 23, 42, 0.12);
@@ -40,6 +44,8 @@
   --accent-red: #ef4444;
   --accent-amber: #f59e0b;
   --accent-blue: #3b82f6;
+  --accent-blue-solid: #2563eb;
+  --accent-blue-text: #60a5fa;
   --accent-emerald: #10b981;
 
   --shadow-lg: 0 12px 30px rgba(0, 0, 0, 0.45);

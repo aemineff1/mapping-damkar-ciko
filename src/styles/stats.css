@@ -1,0 +1,150 @@
+/*
+ * Ringkasan Top 3 (kecamatan, kel/desa, penyebab) — gaya bersama.
+ * - < 1024px : `.mobile-stats-summary`, tampil di tab Statistik (aturan tampil ada di mobile.css)
+ * - ≥ 1024px : `.desktop-stats-summary`, panel <details> yang bisa dilipat di bawah filter sidebar
+ */
+
+.summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.summary-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.summary-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.summary-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.summary-name {
+  min-width: 0;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-val {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.summary-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.summary-fill {
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--accent-blue);
+}
+
+.summary-fill--emerald {
+  background-color: var(--accent-emerald);
+}
+
+.summary-fill--amber {
+  background-color: var(--accent-amber);
+}
+
+/* ---------- Desktop: panel lipat ---------- */
+.desktop-stats-summary {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .desktop-stats-summary {
+    display: block;
+    margin-top: 8px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+  }
+
+  .desktop-stats-summary > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .desktop-stats-summary > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .desktop-stats-summary > summary::after {
+    content: '›';
+    font-size: 16px;
+    line-height: 1;
+    transition: transform 0.15s ease;
+  }
+
+  .desktop-stats-summary[open] > summary::after {
+    transform: rotate(90deg);
+  }
+
+  .desktop-stats-summary > summary:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
+    border-radius: var(--radius-md);
+  }
+
+  .stats-summary-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 8px 8px;
+  }
+
+  .stats-summary-body .summary-card {
+    padding: 10px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-stats-summary > summary::after {
+    transition: none;
+  }
+}

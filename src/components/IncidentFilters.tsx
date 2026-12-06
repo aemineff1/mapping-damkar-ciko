@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   CAUSE_OPTIONS,
   IncidentFilterState,
@@ -13,11 +13,15 @@ import {
   ORDERED_MONTHS,
   SHORT_MONTH_NAMES,
 } from '@/lib/incidentUtils';
+import { useDialogA11y } from '@/lib/useDialogA11y';
+import type { IncidentRankings } from '@/lib/useIncidentRankings';
 
 interface IncidentFiltersProps {
   allIncidents: IncidentItem[];
   filteredIncidents: IncidentItem[];
   filters: IncidentFilterState;
+  /** Peringkat kecamatan/desa/penyebab dari useIncidentRankings (satu sumber dengan Top 3 mobile). */
+  rankings: IncidentRankings;
   onChange: (next: IncidentFilterState) => void;
   /** Bottom sheet filter (ponsel/tablet). Di desktop kontrol filter tampil langsung di sidebar. */
   sheetOpen: boolean;
@@ -25,12 +29,13 @@ interface IncidentFiltersProps {
   onZoomToIncident: (item: IncidentItem) => void;
 }
 
-type ActiveKpiModal = 'response' | 'kecamatan' | 'cause' | 'month' | null;
+type ActiveKpiModal = 'response' | 'kecamatan' | 'desa' | 'cause' | 'month' | null;
 
 export default function IncidentFilters({
   allIncidents,
   filteredIncidents,
   filters,
+  rankings,
   onChange,
   sheetOpen,
   onSheetOpenChange,
@@ -38,14 +43,12 @@ export default function IncidentFilters({
 }: IncidentFiltersProps) {
   const [activeModal, setActiveModal] = useState<ActiveKpiModal>(null);
 
-  useEffect(() => {
-    if (!activeModal) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveModal(null);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeModal]);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalTitleId = useId();
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const sheetTitleId = useId();
+  useDialogA11y(activeModal !== null, () => setActiveModal(null), modalRef);
+  useDialogA11y(sheetOpen, () => onSheetOpenChange(false), sheetRef);
 
   const mappedCount = useMemo(
     () =>
@@ -55,10 +58,8 @@ export default function IncidentFilters({
     [filteredIncidents]
   );
 
-  // Statistik lengkap untuk 6 KPI & popup rincian saat card diklik
+  // Statistik lengkap untuk kartu KPI & modal rincian saat kartu diklik
   const stats = useMemo(() => {
-    const kecMap: Record<string, { count: number; loss: number }> = {};
-    const causeMap: Record<string, { count: number; loss: number }> = {};
     const monthYearMap: Record<
       string,
       { year: string; month: string; label: string; count: number; loss: number }
@@ -66,20 +67,11 @@ export default function IncidentFilters({
     const yearBreakdownMap: Record<string, { count: number; loss: number }> = {};
     const responseItems: { item: IncidentItem; minutes: number }[] = [];
     let totalLoss = 0;
+    let lossCount = 0;
 
+    // Peringkat kecamatan/desa/penyebab berasal dari `rankings` (useIncidentRankings).
+    // Statistik lain mengikuti data terfilter aktif
     filteredIncidents.forEach((item) => {
-      if (item.kecamatan) {
-        if (!kecMap[item.kecamatan]) kecMap[item.kecamatan] = { count: 0, loss: 0 };
-        kecMap[item.kecamatan].count++;
-        kecMap[item.kecamatan].loss += item.kerugianNominal;
-      }
-
-      if (item.penyebabRapih) {
-        if (!causeMap[item.penyebabRapih]) causeMap[item.penyebabRapih] = { count: 0, loss: 0 };
-        causeMap[item.penyebabRapih].count++;
-        causeMap[item.penyebabRapih].loss += item.kerugianNominal;
-      }
-
       if (item.year && item.month && SHORT_MONTH_NAMES[item.month]) {
         const key = `${item.year}-${item.month}`;
         if (!monthYearMap[key]) {
@@ -108,15 +100,8 @@ export default function IncidentFilters({
       }
 
       totalLoss += item.kerugianNominal;
+      if (item.hasKerugian) lossCount++;
     });
-
-    const kecRanking = Object.entries(kecMap)
-      .map(([name, d]) => ({ name, ...d }))
-      .sort((a, b) => b.count - a.count);
-
-    const causeRanking = Object.entries(causeMap)
-      .map(([name, d]) => ({ name, ...d }))
-      .sort((a, b) => b.count - a.count);
 
     const monthRanking = Object.values(monthYearMap).sort((a, b) => b.count - a.count);
     const yearRanking = Object.entries(yearBreakdownMap)
@@ -129,9 +114,11 @@ export default function IncidentFilters({
 
     let avgResponse = '-';
     let medianResponse = '-';
+    let avgMinutes: number | null = null;
     if (responseItems.length > 0) {
       const sum = responseItems.reduce((acc, r) => acc + r.minutes, 0);
-      avgResponse = `${Math.round(sum / responseItems.length)} mnt`;
+      avgMinutes = Math.round(sum / responseItems.length);
+      avgResponse = `${avgMinutes} mnt`;
 
       const mid = Math.floor(responseItems.length / 2);
       const medVal =
@@ -141,35 +128,45 @@ export default function IncidentFilters({
       medianResponse = `${medVal} mnt`;
     }
 
-    // Format cerdas card Bulan Puncak / Bulan Terpilih
     let monthCardLabel = 'Bulan Puncak';
-    let monthCardValue = '-';
+    let monthCardCount: number | null = null;
+    let monthCardSub = '';
     if (filters.month && FULL_MONTH_NAMES[filters.month]) {
       monthCardLabel = 'Bulan Terpilih';
       const monthName = FULL_MONTH_NAMES[filters.month];
-      monthCardValue = filters.year
-        ? `${monthName} ${filters.year} • ${filteredIncidents.length} Kejadian`
-        : `${monthName} • ${filteredIncidents.length} Kejadian`;
+      monthCardCount = filteredIncidents.length;
+      monthCardSub = filters.year ? `${monthName} ${filters.year}` : monthName;
     } else if (monthRanking[0]) {
-      monthCardValue = `${monthRanking[0].label} (${monthRanking[0].count})`;
+      monthCardCount = monthRanking[0].count;
+      monthCardSub = monthRanking[0].label;
     }
 
     return {
-      total: `${filteredIncidents.length} Kejadian`,
       kerugian: formatShortRupiah(totalLoss),
+      lossCount,
       avgResponse,
+      avgMinutes,
       medianResponse,
       fastest,
       slowest,
       responseCount: responseItems.length,
-      kecRanking,
-      causeRanking,
+      kecRanking: rankings.kecRanking,
+      kecBaseTotal: rankings.kecBaseTotal,
+      desaRanking: rankings.desaRanking,
+      desaBaseTotal: rankings.desaBaseTotal,
+      causeRanking: rankings.causeRanking,
       monthRanking,
       yearRanking,
       monthCardLabel,
-      monthCardValue,
+      monthCardCount,
+      monthCardSub,
     };
-  }, [filteredIncidents, filters.month, filters.year]);
+  }, [
+    filteredIncidents,
+    rankings,
+    filters.month,
+    filters.year,
+  ]);
 
   const yearOptions = useMemo(() => {
     const set = new Set<string>();
@@ -324,13 +321,88 @@ export default function IncidentFilters({
     });
   };
 
+  const noData = allIncidents.length === 0;
   const topKec = stats.kecRanking[0];
+  const topDesa = stats.desaRanking[0];
   const topCause = stats.causeRanking[0];
+
+  // Chip filter aktif: satu ketukan menghapus filternya. Wilayah diperlakukan sebagai satu
+  // hierarki: menghapus tingkat atas ikut membersihkan tingkat di bawahnya.
+  const chips: { key: string; label: string; onRemove: () => void }[] = [];
+  const clearRegion = { province: '', kabupaten: '', kecamatan: '', desa: '' };
+  if (filters.year) {
+    chips.push({
+      key: 'year',
+      label: `Tahun ${filters.year}`,
+      onRemove: () => onChange({ ...filters, year: '' }),
+    });
+  }
+  if (filters.month) {
+    chips.push({
+      key: 'month',
+      label: FULL_MONTH_NAMES[filters.month] || filters.month,
+      onRemove: () => onChange({ ...filters, month: '' }),
+    });
+  }
+  if (filters.kabupaten || filters.province) {
+    chips.push({
+      key: 'wilayah',
+      label: filters.kabupaten || filters.province,
+      onRemove: () => onChange({ ...filters, ...clearRegion }),
+    });
+  }
+  if (filters.kecamatan) {
+    chips.push({
+      key: 'kecamatan',
+      label: `Kec. ${filters.kecamatan}`,
+      onRemove: () => onChange({ ...filters, kecamatan: '', desa: '' }),
+    });
+  }
+  if (filters.desa) {
+    chips.push({
+      key: 'desa',
+      label: `Kel/Desa ${filters.desa}`,
+      onRemove: () => onChange({ ...filters, desa: '' }),
+    });
+  }
+  if (filters.cause) {
+    chips.push({
+      key: 'cause',
+      label: filters.cause,
+      onRemove: () => onChange({ ...filters, cause: '' }),
+    });
+  }
+  if (filters.object) {
+    chips.push({
+      key: 'object',
+      label: filters.object,
+      onRemove: () => onChange({ ...filters, object: '' }),
+    });
+  }
+  if (filters.lossMode !== 'all') {
+    chips.push({
+      key: 'loss',
+      label: filters.lossMode === 'with_loss' ? 'Ada taksiran kerugian' : 'Tanpa / nihil kerugian',
+      onRemove: () => onChange({ ...filters, lossMode: 'all' }),
+    });
+  }
+
+  const kpiMore = (
+    <span className="kpi-more" aria-hidden="true">
+      Lihat rincian ›
+    </span>
+  );
+
+  const kecScopeLabel =
+    filters.kabupaten || filters.province || 'Semua Wilayah';
+  const desaScopeLabel = filters.kecamatan
+    ? `Kec. ${filters.kecamatan}`
+    : filters.kabupaten || filters.province || 'Semua Wilayah';
 
   return (
     <section className="filter-box" aria-label="Filter dan Statistik">
       <div className="filter-header-row">
-        <span className="filter-header-title">
+        <span className="filter-header-title" role="status">
           Filter · {mappedCount} dari {filteredIncidents.length} terpetakan
         </span>
         <div className="filter-header-actions">
@@ -345,83 +417,188 @@ export default function IncidentFilters({
         </div>
       </div>
 
-      {/* 6 Kartu KPI (4 card bisa diklik untuk rincian statistik) */}
+      {chips.length > 0 && (
+        <ul className="filter-chips" aria-label="Filter aktif">
+          {chips.map((chip) => (
+            <li key={chip.key}>
+              <button
+                type="button"
+                className="filter-chip"
+                aria-label={`Hapus filter ${chip.label}`}
+                onClick={chip.onRemove}
+              >
+                <span>{chip.label}</span>
+                <span aria-hidden="true">✕</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* Kartu KPI: angka besar di atas, nama/keterangan kecil di bawah.
+          5 kartu interaktif membuka rincian statistik. */}
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">Total Kejadian</div>
-          <div className="kpi-value">{stats.total}</div>
+          <div className="kpi-value">{noData ? '-' : filteredIncidents.length}</div>
+          <div className="kpi-sub">
+            {noData
+              ? 'Belum ada data'
+              : hasActiveFilter
+                ? `dari ${allIncidents.length} kejadian`
+                : 'semua data'}
+          </div>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-label">Taksiran Kerugian</div>
-          <div className="kpi-value kpi-value--emerald">{stats.kerugian}</div>
+          <div className="kpi-value kpi-value--emerald">{noData ? '-' : stats.kerugian}</div>
+          <div className="kpi-sub">
+            {noData
+              ? 'Belum ada data'
+              : stats.lossCount > 0
+                ? `dari ${stats.lossCount} kejadian`
+                : 'belum ada taksiran'}
+          </div>
         </div>
 
         <button
           type="button"
           className="kpi-card kpi-card--interactive"
-          onClick={() => setActiveModal('response')}
-          title="Klik untuk lihat waktu tercepat & terlama"
-        >
-          <div className="kpi-label">
-            Rata-rata ke TKP <span className="kpi-hint" aria-hidden="true">›</span>
-          </div>
-          <div className="kpi-value kpi-value--blue">{stats.avgResponse}</div>
-        </button>
-
-        <button
-          type="button"
-          className="kpi-card kpi-card--interactive"
+          aria-haspopup="dialog"
+          aria-label={
+            topKec
+              ? `Kecamatan Terbanyak: ${topKec.name}, ${topKec.count} kejadian. Buka rincian`
+              : 'Kecamatan Terbanyak: belum ada data'
+          }
           onClick={() => setActiveModal('kecamatan')}
-          title="Klik untuk lihat statistik tiap kecamatan"
+          title={`Klik untuk lihat statistik tiap kecamatan (${kecScopeLabel})`}
         >
           <div className="kpi-label">
             Kecamatan Terbanyak <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
-          <div className="kpi-value kpi-value--red">
-            {topKec ? `${topKec.name} (${topKec.count})` : '-'}
-          </div>
+          <div className="kpi-value kpi-value--red">{topKec ? topKec.count : '-'}</div>
+          <div className="kpi-sub">{topKec ? topKec.name : 'Belum ada data'}</div>
+          {kpiMore}
         </button>
 
         <button
           type="button"
           className="kpi-card kpi-card--interactive"
+          aria-haspopup="dialog"
+          aria-label={
+            topDesa
+              ? `Kel/Desa Terbanyak: ${topDesa.name}, ${topDesa.count} kejadian. Buka rincian`
+              : 'Kel/Desa Terbanyak: belum ada data'
+          }
+          onClick={() => setActiveModal('desa')}
+          title={`Klik untuk lihat statistik tiap kelurahan/desa (${desaScopeLabel})`}
+        >
+          <div className="kpi-label">
+            Kel/Desa Terbanyak <span className="kpi-hint" aria-hidden="true">›</span>
+          </div>
+          <div className="kpi-value kpi-value--emerald">{topDesa ? topDesa.count : '-'}</div>
+          <div className="kpi-sub">{topDesa ? topDesa.name : 'Belum ada data'}</div>
+          {kpiMore}
+        </button>
+
+        <button
+          type="button"
+          className="kpi-card kpi-card--interactive"
+          aria-haspopup="dialog"
+          aria-label={
+            stats.monthCardCount !== null
+              ? `${stats.monthCardLabel}: ${stats.monthCardSub}, ${stats.monthCardCount} kejadian. Buka rincian`
+              : `${stats.monthCardLabel}: belum ada data`
+          }
           onClick={() => setActiveModal('month')}
           title="Klik untuk lihat rincian bulanan / per tahun"
         >
           <div className="kpi-label">
             {stats.monthCardLabel} <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
-          <div className="kpi-value kpi-value--blue">{stats.monthCardValue}</div>
+          <div className="kpi-value kpi-value--blue">
+            {stats.monthCardCount !== null ? stats.monthCardCount : '-'}
+          </div>
+          <div className="kpi-sub">{stats.monthCardSub || 'Belum ada data'}</div>
+          {kpiMore}
         </button>
 
         <button
           type="button"
           className="kpi-card kpi-card--interactive"
+          aria-haspopup="dialog"
+          aria-label={
+            topCause
+              ? `Penyebab Terbanyak: ${topCause.name}, ${topCause.count} kejadian. Buka rincian`
+              : 'Penyebab Terbanyak: belum ada data'
+          }
           onClick={() => setActiveModal('cause')}
           title="Klik untuk lihat statistik dugaan penyebab"
         >
           <div className="kpi-label">
             Penyebab Terbanyak <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
-          <div className="kpi-value kpi-value--amber">
-            {topCause ? `${topCause.name} (${topCause.count})` : '-'}
+          <div className="kpi-value kpi-value--amber">{topCause ? topCause.count : '-'}</div>
+          <div className="kpi-sub">{topCause ? topCause.name : 'Belum ada data'}</div>
+          {kpiMore}
+        </button>
+
+        <button
+          type="button"
+          className="kpi-card kpi-card--interactive"
+          aria-haspopup="dialog"
+          aria-label={
+            stats.avgMinutes !== null
+              ? `Rata-rata ke TKP: ${stats.avgMinutes} menit, dari ${stats.responseCount} kejadian. Buka rincian`
+              : 'Rata-rata ke TKP: belum ada catatan waktu'
+          }
+          onClick={() => setActiveModal('response')}
+          title="Klik untuk lihat waktu tercepat & terlama"
+        >
+          <div className="kpi-label">
+            Rata-rata ke TKP <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
+          <div className="kpi-value kpi-value--blue">
+            {stats.avgMinutes !== null ? (
+              <>
+                {stats.avgMinutes}
+                <span className="kpi-unit">mnt</span>
+              </>
+            ) : (
+              '-'
+            )}
+          </div>
+          <div className="kpi-sub">
+            {stats.avgMinutes !== null
+              ? `dari ${stats.responseCount} kejadian`
+              : 'Belum ada catatan waktu'}
+          </div>
+          {kpiMore}
         </button>
       </div>
 
+      {noData && (
+        <p className="kpi-modal-empty" role="status">
+          Data kejadian belum tersedia.
+        </p>
+      )}
+
       {/* Filter: grid langsung di desktop, bottom sheet di ponsel/tablet */}
       <div
+        ref={sheetRef}
         className={`filter-sheet ${sheetOpen ? 'filter-sheet--open' : ''}`}
         role={sheetOpen ? 'dialog' : undefined}
         aria-modal={sheetOpen ? true : undefined}
-        aria-label="Filter kejadian"
+        aria-labelledby={sheetOpen ? sheetTitleId : undefined}
       >
         <div className="filter-sheet-backdrop" onClick={() => onSheetOpenChange(false)} />
         <div className="filter-sheet-panel">
           <div className="filter-sheet-handle" aria-hidden="true" />
           <div className="filter-sheet-header">
-            <h3 className="filter-sheet-title">Filter</h3>
+            <h3 id={sheetTitleId} className="filter-sheet-title">
+              Filter
+            </h3>
             <div className="filter-sheet-actions">
               <button
                 type="button"
@@ -442,135 +619,135 @@ export default function IncidentFilters({
             </div>
           </div>
 
-      <div className="filter-controls">
-        <select
-          className="filter-select"
-          aria-label="Filter Tahun"
-          value={filters.year}
-          onChange={(e) => onChange({ ...filters, year: e.target.value })}
-        >
-          <option value="">Semua Tahun</option>
-          {yearOptions.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
+          <div className="filter-controls">
+            <select
+              className="filter-select"
+              aria-label="Filter Tahun"
+              value={filters.year}
+              onChange={(e) => onChange({ ...filters, year: e.target.value })}
+            >
+              <option value="">Semua Tahun</option>
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Bulan"
-          value={filters.month}
-          onChange={(e) => onChange({ ...filters, month: e.target.value })}
-        >
-          <option value="">Semua Bulan</option>
-          {ORDERED_MONTHS.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Bulan"
+              value={filters.month}
+              onChange={(e) => onChange({ ...filters, month: e.target.value })}
+            >
+              <option value="">Semua Bulan</option>
+              {ORDERED_MONTHS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Provinsi"
-          value={filters.province}
-          onChange={(e) => handleProvinceChange(e.target.value)}
-        >
-          <option value="">Semua Provinsi</option>
-          {provinceOptions.map((prov) => (
-            <option key={prov} value={prov}>
-              {prov}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Provinsi"
+              value={filters.province}
+              onChange={(e) => handleProvinceChange(e.target.value)}
+            >
+              <option value="">Semua Provinsi</option>
+              {provinceOptions.map((prov) => (
+                <option key={prov} value={prov}>
+                  {prov}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Kota atau Kabupaten"
-          value={filters.kabupaten}
-          onChange={(e) => handleKabupatenChange(e.target.value)}
-        >
-          <option value="">Semua Kota / Kab</option>
-          {kabupatenOptions.map((kab) => (
-            <option key={kab} value={kab}>
-              {kab}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Kota atau Kabupaten"
+              value={filters.kabupaten}
+              onChange={(e) => handleKabupatenChange(e.target.value)}
+            >
+              <option value="">Semua Kota / Kab</option>
+              {kabupatenOptions.map((kab) => (
+                <option key={kab} value={kab}>
+                  {kab}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Kecamatan"
-          value={filters.kecamatan}
-          onChange={(e) => handleKecamatanChange(e.target.value)}
-        >
-          <option value="">Semua Kecamatan</option>
-          {kecamatanOptions.map((kec) => (
-            <option key={kec} value={kec}>
-              {kec}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Kecamatan"
+              value={filters.kecamatan}
+              onChange={(e) => handleKecamatanChange(e.target.value)}
+            >
+              <option value="">Semua Kecamatan</option>
+              {kecamatanOptions.map((kec) => (
+                <option key={kec} value={kec}>
+                  {kec}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Kelurahan atau Desa"
-          value={filters.desa}
-          onChange={(e) => handleDesaChange(e.target.value)}
-        >
-          <option value="">Semua Kel. / Desa</option>
-          {desaOptions.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Kelurahan atau Desa"
+              value={filters.desa}
+              onChange={(e) => handleDesaChange(e.target.value)}
+            >
+              <option value="">Semua Kel. / Desa</option>
+              {desaOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Dugaan Penyebab"
-          value={filters.cause}
-          onChange={(e) => onChange({ ...filters, cause: e.target.value })}
-        >
-          <option value="">Semua Dugaan</option>
-          {CAUSE_OPTIONS.map((cause) => (
-            <option key={cause} value={cause}>
-              {cause}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Dugaan Penyebab"
+              value={filters.cause}
+              onChange={(e) => onChange({ ...filters, cause: e.target.value })}
+            >
+              <option value="">Semua Dugaan</option>
+              {CAUSE_OPTIONS.map((cause) => (
+                <option key={cause} value={cause}>
+                  {cause}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select"
-          aria-label="Filter Objek Terbakar"
-          value={filters.object}
-          onChange={(e) => onChange({ ...filters, object: e.target.value })}
-        >
-          <option value="">Semua Objek</option>
-          {OBJECT_OPTIONS.map((obj) => (
-            <option key={obj} value={obj}>
-              {obj}
-            </option>
-          ))}
-        </select>
+            <select
+              className="filter-select"
+              aria-label="Filter Objek Terbakar"
+              value={filters.object}
+              onChange={(e) => onChange({ ...filters, object: e.target.value })}
+            >
+              <option value="">Semua Objek</option>
+              {OBJECT_OPTIONS.map((obj) => (
+                <option key={obj} value={obj}>
+                  {obj}
+                </option>
+              ))}
+            </select>
 
-        <select
-          className="filter-select filter-span-2"
-          aria-label="Filter Kerugian"
-          value={filters.lossMode}
-          onChange={(e) =>
-            onChange({
-              ...filters,
-              lossMode: e.target.value as IncidentFilterState['lossMode'],
-            })
-          }
-        >
-          <option value="all">Semua Kerugian</option>
-          <option value="with_loss">Ada Taksiran Kerugian</option>
-          <option value="no_loss">Tanpa / Nihil Kerugian</option>
-        </select>
-      </div>
+            <select
+              className="filter-select filter-span-2"
+              aria-label="Filter Kerugian"
+              value={filters.lossMode}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  lossMode: e.target.value as IncidentFilterState['lossMode'],
+                })
+              }
+            >
+              <option value="all">Semua Kerugian</option>
+              <option value="with_loss">Ada Taksiran Kerugian</option>
+              <option value="no_loss">Tanpa / Nihil Kerugian</option>
+            </select>
+          </div>
 
           <div className="filter-sheet-footer">
             <button
@@ -586,26 +763,39 @@ export default function IncidentFilters({
 
       {/* Modal / Popover Statistik Detail saat Card KPI diklik */}
       {activeModal && (
-        <div
-          className="kpi-modal-backdrop"
-          onClick={() => setActiveModal(null)}
-          role="dialog"
-          aria-modal="true"
-        >
+        <div className="kpi-modal-backdrop" onClick={() => setActiveModal(null)}>
           <div
+            ref={modalRef}
             className="kpi-modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={modalTitleId}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="kpi-modal-header">
-              <h3 className="kpi-modal-title">
-                {activeModal === 'response' && 'Statistik Waktu Tempuh ke TKP'}
-                {activeModal === 'kecamatan' && 'Statistik Kejadian per Kecamatan'}
-                {activeModal === 'cause' && 'Statistik Dugaan Penyebab'}
-                {activeModal === 'month' &&
-                  (filters.month
-                    ? `Rincian Bulan ${FULL_MONTH_NAMES[filters.month]}`
-                    : 'Distribusi Kejadian Bulanan')}
-              </h3>
+              <div>
+                <h3 id={modalTitleId} className="kpi-modal-title">
+                  {activeModal === 'response' && 'Statistik Waktu Tempuh ke TKP'}
+                  {activeModal === 'kecamatan' && 'Statistik Kejadian per Kecamatan'}
+                  {activeModal === 'desa' && 'Statistik Kejadian per Kelurahan / Desa'}
+                  {activeModal === 'cause' && 'Statistik Dugaan Penyebab'}
+                  {activeModal === 'month' &&
+                    (filters.month
+                      ? `Rincian Bulan ${FULL_MONTH_NAMES[filters.month]}`
+                      : 'Distribusi Kejadian Bulanan')}
+                </h3>
+                {activeModal === 'kecamatan' && (
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Cakupan: {kecScopeLabel} ({stats.kecBaseTotal} kejadian)
+                  </p>
+                )}
+                {activeModal === 'desa' && (
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Cakupan: {desaScopeLabel} ({stats.desaBaseTotal} kejadian)
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 className="detail-close-btn"
@@ -689,29 +879,101 @@ export default function IncidentFilters({
                   <p className="kpi-modal-empty">Tidak ada data kecamatan.</p>
                 ) : (
                   stats.kecRanking.map((row) => {
-                    const pct = Math.round(
-                      (row.count / Math.max(1, filteredIncidents.length)) * 100
-                    );
+                    const rawPct = (row.count / Math.max(1, stats.kecBaseTotal)) * 100;
+                    const pct = Math.round(rawPct);
+                    const pctText = pct < 1 && row.count > 0 ? '<1%' : `${pct}%`;
+                    const isSelected =
+                      filters.kecamatan.toLowerCase() === row.name.toLowerCase();
+
                     return (
                       <button
                         key={row.name}
                         type="button"
                         className="kpi-bar-row"
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: 'var(--accent-blue)',
+                                backgroundColor: 'var(--bg-elevated)',
+                              }
+                            : undefined
+                        }
                         onClick={() => {
-                          handleKecamatanChange(row.name);
+                          handleKecamatanChange(isSelected ? '' : row.name);
                           setActiveModal(null);
                         }}
                       >
                         <div className="kpi-bar-top">
-                          <strong>{row.name}</strong>
+                          <strong>
+                            {row.name}
+                            {isSelected ? ' (Dipilih)' : ''}
+                          </strong>
                           <span>
-                            {row.count} kejadian ({pct}%) • {formatShortRupiah(row.loss)}
+                            {row.count} kejadian ({pctText}) • {formatShortRupiah(row.loss)}
                           </span>
                         </div>
                         <div className="kpi-bar-track">
                           <div
                             className="kpi-bar-fill kpi-bar-fill--red"
-                            style={{ width: `${pct}%` }}
+                            style={{ width: `${Math.max(pct, row.count > 0 ? 2 : 0)}%` }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {activeModal === 'desa' && (
+              <div className="kpi-modal-body">
+                {stats.desaRanking.length === 0 ? (
+                  <p className="kpi-modal-empty">Tidak ada data kelurahan / desa.</p>
+                ) : (
+                  stats.desaRanking.map((row) => {
+                    const rawPct = (row.count / Math.max(1, stats.desaBaseTotal)) * 100;
+                    const pct = Math.round(rawPct);
+                    const pctText = pct < 1 && row.count > 0 ? '<1%' : `${pct}%`;
+                    const isSelected =
+                      filters.desa.toLowerCase() === row.name.toLowerCase();
+
+                    return (
+                      <button
+                        key={`${row.name}-${row.kecamatan}`}
+                        type="button"
+                        className="kpi-bar-row"
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: 'var(--accent-emerald)',
+                                backgroundColor: 'var(--bg-elevated)',
+                              }
+                            : undefined
+                        }
+                        onClick={() => {
+                          handleDesaChange(isSelected ? '' : row.name);
+                          setActiveModal(null);
+                        }}
+                      >
+                        <div className="kpi-bar-top">
+                          <strong>
+                            {row.name}
+                            {!filters.kecamatan && row.kecamatan
+                              ? ` (Kec. ${row.kecamatan})`
+                              : ''}
+                            {isSelected ? ' (Dipilih)' : ''}
+                          </strong>
+                          <span>
+                            {row.count} kejadian ({pctText}) • {formatShortRupiah(row.loss)}
+                          </span>
+                        </div>
+                        <div className="kpi-bar-track">
+                          <div
+                            className="kpi-bar-fill"
+                            style={{
+                              width: `${Math.max(pct, row.count > 0 ? 2 : 0)}%`,
+                              backgroundColor: 'var(--accent-emerald)',
+                            }}
                           />
                         </div>
                       </button>

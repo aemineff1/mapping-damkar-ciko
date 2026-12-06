@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from 'next';
+import { DASHBOARD_CONFIG } from '@/lib/config';
 import '../styles/tokens.css';
 import '../styles/base.css';
 import '../styles/filters.css';
 import '../styles/map.css';
 import '../styles/list.css';
+import '../styles/stats.css';
 import '../styles/mobile.css';
 
 export const metadata: Metadata = {
@@ -17,13 +19,24 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 };
 
+/**
+ * Dijalankan sebelum render pertama agar tema tidak berkedip.
+ * Urutan: pilihan tersimpan → preferensi sistem (prefers-color-scheme) → default config.
+ */
+const THEME_INIT_SCRIPT = `(function(){var d=document.documentElement,t=null;try{t=localStorage.getItem('damkar-theme')}catch(e){}if(t!=='light'&&t!=='dark'){t=window.matchMedia?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):${JSON.stringify(
+  DASHBOARD_CONFIG.defaultTheme
+)}}d.setAttribute('data-theme',t)})();`;
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" data-theme="light">
+    <html lang="id" data-theme="light" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>{children}</body>
     </html>
   );

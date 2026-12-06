@@ -24,20 +24,26 @@
     overflow: hidden;
   }
 
+  /* Blok KPI + filter boleh menyusut (flex-shrink) dan menggulir sendiri bila layar pendek;
+     daftar kejadian tetap menyisakan minimal 160px (min-height di bawah). Di layar cukup
+     tinggi tidak ada yang tergulir. */
   .sidebar-sticky-top {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     position: sticky;
     top: 0;
     z-index: 10;
-    background: var(--bg-panel);
+    background-color: var(--bg-surface);
     padding-bottom: 10px;
     border-bottom: 1px solid var(--border-color);
   }
 
   .sidebar-list-scroll {
-    flex: 1;
-    min-height: 0;
+    flex: 1 1 auto;
+    min-height: 160px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-top: 10px;
   }
 }
@@ -138,9 +144,9 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  bottom: 12px;
+  bottom: auto; /* setinggi isi: kartu pendek tidak menutup seluruh tinggi peta */
   left: auto;
-  width: 360px;
+  width: clamp(300px, 30vw, 360px);
   max-width: calc(100% - 24px);
   max-height: calc(100% - 24px);
   z-index: 600;
@@ -272,7 +278,7 @@
   text-align: center;
   padding: 10px;
   border-radius: var(--radius-md);
-  background-color: var(--accent-blue);
+  background-color: var(--accent-blue-solid);
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
