@@ -15,6 +15,7 @@ interface IncidentMapProps {
   selectedIncident: IncidentItem | null;
   focusRequest?: { incident: IncidentItem; nonce: number } | null;
   resetViewNonce?: number;
+  activeKabupaten?: string;
   activeKecamatan: string;
   activeDesa?: string;
   theme: 'dark' | 'light';
@@ -32,6 +33,18 @@ const INITIAL_CITY_ZOOM = 12; // Skala 3 km = tingkat Kota/Kab
 const KECAMATAN_ZOOM = 13;    // Skala 1 km = tingkat Kecamatan
 const DESA_ZOOM = 14;         // Skala 500 m = tingkat Kel/Desa
 const POINT_MIN_ZOOM = 15;    // Zoom >= 15 pecah jadi pin individual
+
+const MOBILE_BREAKPOINT = 1024;
+const DESKTOP_DRAWER_OFFSET_PX = 186; // Setengah dari drawer kanan (360px + 12px)
+
+// Jendela waktu (ms) untuk membedakan gerakan peta otomatis vs. gerakan pengguna.
+const PROGRAMMATIC_WINDOW_MS = 1500;
+const SKIP_AUTOFIT_WINDOW_MS = 1500;
+
+// Ukuran sheet detail di ponsel/tablet (ringkas) agar pin tidak tertutup. Lihat mobile.css (.detail-drawer).
+const MOBILE_SHEET_OFFSET_PX = 150;
+const MOBILE_SHEET_COVER_PX = 300;
+const MOBILE_SHEET_PAN_PX = 160;
 
 type MappableIncident = IncidentItem & { lat: number; lng: number };
 
@@ -58,6 +71,18 @@ function getGroupLevelLabel(level: AdminGroupLevel): string {
   if (level === 'kecamatan') return 'Kecamatan';
   if (level === 'desa') return 'Kel/Desa';
   return 'Titik';
+}
+
+/** Layar sentuh butuh area tekan lebih besar (jari ≈ 40px, kursor ≈ 14px). */
+function getMarkerRadii(): { base: number; selected: number } {
+  const coarse =
+    typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+  return coarse ? { base: 10, selected: 13 } : { base: 7, selected: 10 };
+}
+
+/** Cincin pin terpilih: hitam di tema terang, kuning di tema gelap. */
+function getSelectedRing(theme: 'dark' | 'light'): string {
+  return theme === 'dark' ? '#fbbf24' : '#000000';
 }
 
 function escapeHtml(raw: string): string {
@@ -139,9 +164,12 @@ function getDrawerSafeCenter(
   targetLatLng: L.LatLng,
   zoom: number
 ): L.LatLng {
-  const size = map.getSize();
-  const isMobile = size.x < 768;
-  const offset: [number, number] = isMobile ? [0, 110] : [165, 0];
+  const viewportWidth =
+    typeof window !== 'undefined' ? window.innerWidth : map.getSize().x;
+  const isMobileOrTablet = viewportWidth < MOBILE_BREAKPOINT;
+  const offset: [number, number] = isMobileOrTablet
+    ? [0, MOBILE_SHEET_OFFSET_PX]
+    : [DESKTOP_DRAWER_OFFSET_PX, 0];
   const projected = map.project(targetLatLng, zoom);
   return map.unproject(projected.add(offset), zoom);
 }
@@ -151,6 +179,7 @@ export default function IncidentMap({
   selectedIncident,
   focusRequest,
   resetViewNonce = 0,
+  activeKabupaten = '',
   activeKecamatan,
   activeDesa = '',
   theme,
@@ -172,9 +201,11 @@ export default function IncidentMap({
   const markersMapRef = useRef<Record<string, L.CircleMarker>>({});
   const lastDatasetSigRef = useRef<string>('');
   const isInitialLoadRef = useRef<boolean>(true);
-  const skipNextAutoFitRef = useRef<boolean>(false);
+  const skipAutoFitUntilRef = useRef<number>(0);
   const prevZoomRef = useRef<number>(INITIAL_CITY_ZOOM);
-  const isProgrammaticMoveRef = useRef<boolean>(false);
+  const programmaticUntilRef = useRef<number>(0);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   const [boundaryData, setBoundaryData] =
     useState<AdminBoundaryCollection | null>(null);
@@ -195,6 +226,9 @@ export default function IncidentMap({
 
   const onZoomOutClearFilterRef = useRef(onZoomOutClearFilter);
   onZoomOutClearFilterRef.current = onZoomOutClearFilter;
+
+  const activeKabRef = useRef(activeKabupaten);
+  activeKabRef.current = activeKabupaten;
 
   const activeKecRef = useRef(activeKecamatan);
   activeKecRef.current = activeKecamatan;
@@ -274,25 +308,32 @@ export default function IncidentMap({
       setCurrentZoom(nextZoom);
 
       // Abaikan jika zoom berubah karena flyTo / fitBounds otomatis
-      if (isProgrammaticMoveRef.current) {
-        isProgrammaticMoveRef.current = false;
+      if (Date.now() < programmaticUntilRef.current) {
+        programmaticUntilRef.current = 0;
         return;
       }
 
-      // Hapus filter wilayah bertingkat hanya saat user zoom out manual
+      // Hapus filter wilayah bertingkat & aktifkan skipAutoFit HANYA jika ada filter wilayah yang aktif
       if (nextZoom < prevZoom && onZoomOutClearFilterRef.current) {
+        const hasKab = Boolean(activeKabRef.current);
+        const hasKec = Boolean(activeKecRef.current);
+        const hasDesa = Boolean(activeDesaRef.current);
+
         if (nextZoom <= INITIAL_CITY_ZOOM) {
-          // Skala <= 3 km -> hapus filter Kota/Kab, Kecamatan, Kel/Desa
-          skipNextAutoFitRef.current = true;
-          onZoomOutClearFilterRef.current('kabupaten');
+          if (hasKab || hasKec || hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('kabupaten');
+          }
         } else if (nextZoom <= KECAMATAN_ZOOM) {
-          // Skala 1 km -> hapus filter Kecamatan & Kel/Desa
-          skipNextAutoFitRef.current = true;
-          onZoomOutClearFilterRef.current('kecamatan');
+          if (hasKec || hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('kecamatan');
+          }
         } else if (nextZoom <= DESA_ZOOM) {
-          // Skala 500 m -> hapus filter Kel/Desa saja
-          skipNextAutoFitRef.current = true;
-          onZoomOutClearFilterRef.current('desa');
+          if (hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('desa');
+          }
         }
       }
     };
@@ -380,7 +421,7 @@ export default function IncidentMap({
           },
           onEachFeature: (feature, polyLayer) => {
             const kec = feature?.properties?.kecamatan || '';
-            polyLayer.bindTooltip(`<strong>Kec. ${kec}</strong>`, {
+            polyLayer.bindTooltip(`<strong>Kec. ${escapeHtml(kec)}</strong>`, {
               sticky: true,
               direction: 'top',
             });
@@ -402,7 +443,7 @@ export default function IncidentMap({
               click: (e) => {
                 L.DomEvent.stopPropagation(e);
                 polyLayer.closeTooltip();
-                skipNextAutoFitRef.current = true;
+                skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
                 onSelectKecamatanRef.current(
                   activeKecRef.current.toLowerCase() === kec.toLowerCase()
                     ? ''
@@ -440,7 +481,7 @@ export default function IncidentMap({
             const kecName = feature?.properties?.kecamatan || '';
             const kabName = feature?.properties?.kabupaten || '';
 
-            polyLayer.bindTooltip(`<strong>Kel/Desa ${desaName}</strong>`, {
+            polyLayer.bindTooltip(`<strong>Kel/Desa ${escapeHtml(desaName)}</strong>`, {
               sticky: true,
               direction: 'top',
             });
@@ -462,7 +503,7 @@ export default function IncidentMap({
               click: (e) => {
                 L.DomEvent.stopPropagation(e);
                 polyLayer.closeTooltip();
-                skipNextAutoFitRef.current = true;
+                skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
                 const nextDesa =
                   activeDesaRef.current.toLowerCase() === desaName.toLowerCase()
                     ? ''
@@ -535,7 +576,7 @@ export default function IncidentMap({
         if (!kec) return;
         const count = kecCounts[kec.toLowerCase()] || 0;
         subLayer.setTooltipContent(
-          `<strong>Kec. ${kec}</strong><br/>${count} kejadian (klik untuk filter)`
+          `<strong>Kec. ${escapeHtml(kec)}</strong><br/>${count} kejadian (klik untuk filter)`
         );
       });
     }
@@ -561,9 +602,9 @@ export default function IncidentMap({
         const kecName = String(feat?.properties?.kecamatan || '');
         if (!desaName) return;
         const count = desaCounts[desaName.toLowerCase()] || 0;
-        const subKec = kecName ? ` • Kec. ${kecName}` : '';
+        const subKec = kecName ? ` • Kec. ${escapeHtml(kecName)}` : '';
         subLayer.setTooltipContent(
-          `<strong>Kel/Desa ${desaName}</strong>${subKec}<br/>${count} kejadian (klik untuk filter)`
+          `<strong>Kel/Desa ${escapeHtml(desaName)}</strong>${subKec}<br/>${count} kejadian (klik untuk filter)`
         );
       });
     }
@@ -592,8 +633,8 @@ export default function IncidentMap({
       return;
     }
 
-    if (skipNextAutoFitRef.current) {
-      skipNextAutoFitRef.current = false;
+    if (Date.now() < skipAutoFitUntilRef.current) {
+      skipAutoFitUntilRef.current = 0;
       return;
     }
 
@@ -602,7 +643,7 @@ export default function IncidentMap({
         i.lat,
         i.lng,
       ]);
-      isProgrammaticMoveRef.current = true;
+      programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
     }
   }, [mappableIncidents]);
@@ -678,10 +719,10 @@ export default function IncidentMap({
               cluster.label !== 'Wilayah Lainnya' &&
               onSelectKabupatenRef.current
             ) {
-              skipNextAutoFitRef.current = true;
+              skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
               onSelectKabupatenRef.current(cluster.label);
             }
-            isProgrammaticMoveRef.current = true;
+            programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
             map.flyTo(groupBounds.getCenter(), KECAMATAN_ZOOM, {
               duration: 0.55,
             });
@@ -691,10 +732,10 @@ export default function IncidentMap({
           // Klik tingkat Kecamatan -> otomatis isi filter Kecamatan + zoom ke Kel/Desa (500 m)
           if (activeGroupLevel === 'kecamatan') {
             if (cluster.label !== 'Kec. Tidak Tercatat') {
-              skipNextAutoFitRef.current = true;
+              skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
               onSelectKecamatanRef.current(cluster.label);
             }
-            isProgrammaticMoveRef.current = true;
+            programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
             map.flyTo(groupBounds.getCenter(), DESA_ZOOM, {
               duration: 0.55,
             });
@@ -706,7 +747,7 @@ export default function IncidentMap({
             cluster.label !== 'Kel/Desa Tidak Tercatat' &&
             onSelectDesaRef.current
           ) {
-            skipNextAutoFitRef.current = true;
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
             onSelectDesaRef.current(
               cluster.label,
               cluster.kecamatan,
@@ -721,16 +762,16 @@ export default function IncidentMap({
               L.latLng(singleItem.lat, singleItem.lng),
               POINT_MIN_ZOOM
             );
-            isProgrammaticMoveRef.current = true;
+            programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
             map.flyTo(safeCenter, POINT_MIN_ZOOM, { duration: 0.55 });
             onSelectIncidentRef.current(singleItem);
             return;
           }
 
-            const boundsZoom = map.getBoundsZoom(groupBounds, false, L.point(60, 60));
-            const nextZoom = Math.min(Math.max(boundsZoom, POINT_MIN_ZOOM), 17);
-            isProgrammaticMoveRef.current = true;
-            map.flyTo(groupBounds.getCenter(), nextZoom, { duration: 0.55 });
+          const boundsZoom = map.getBoundsZoom(groupBounds, false, L.point(60, 60));
+          const nextZoom = Math.min(Math.max(boundsZoom, POINT_MIN_ZOOM), 17);
+          programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
+          map.flyTo(groupBounds.getCenter(), nextZoom, { duration: 0.55 });
         });
 
         clusterMarker.addTo(layer);
@@ -740,18 +781,20 @@ export default function IncidentMap({
     }
 
     // Mode pin individu
+    const radii = getMarkerRadii();
+    const ring = getSelectedRing(theme);
     mappableIncidents.forEach((item) => {
       const isSel = selectedId === item.id;
       const marker = L.circleMarker([item.lat, item.lng], {
-        radius: isSel ? 10 : 7,
+        radius: isSel ? radii.selected : radii.base,
         fillColor: isSel ? '#dc2626' : '#ef4444',
-        color: isSel ? '#000000' : '#ffffff',
+        color: isSel ? ring : '#ffffff',
         weight: isSel ? 3 : 2,
         opacity: 1,
         fillOpacity: isSel ? 1 : 0.92,
       });
 
-      marker.bindTooltip(`${item.objek} • ${item.tanggalFormatted}`, {
+      marker.bindTooltip(`${escapeHtml(item.objek)} • ${escapeHtml(item.tanggalFormatted)}`, {
         direction: 'top',
         offset: [0, -6],
       });
@@ -766,16 +809,18 @@ export default function IncidentMap({
       if (isSel) marker.bringToFront();
       markersMapRef.current[item.id] = marker;
     });
-  }, [mappableIncidents, activeGroupLevel, selectedId]);
+  }, [mappableIncidents, activeGroupLevel, selectedId, theme]);
 
-  // 8. Pastikan pin terpilih terlihat jelas
+  // 8. Pastikan pin terpilih terlihat jelas (tidak ketutup drawer kanan / bottom sheet)
   useEffect(() => {
+    const radii = getMarkerRadii();
+    const ring = getSelectedRing(themeRef.current);
     Object.entries(markersMapRef.current).forEach(([id, marker]) => {
       const isSelected = selectedIncident?.id === id;
       marker.setStyle({
-        radius: isSelected ? 10 : 7,
+        radius: isSelected ? radii.selected : radii.base,
         fillColor: isSelected ? '#dc2626' : '#ef4444',
-        color: isSelected ? '#000000' : '#ffffff',
+        color: isSelected ? ring : '#ffffff',
         weight: isSelected ? 3 : 2,
         fillOpacity: isSelected ? 1 : 0.92,
       });
@@ -799,22 +844,30 @@ export default function IncidentMap({
 
     const point = map.latLngToContainerPoint(targetLatLng);
     const size = map.getSize();
-    const isMobile = size.x < 768;
-    const isCoveredByDrawer = isMobile
-      ? point.y > size.y - 240
-      : point.x > size.x - 380;
+    const viewportWidth =
+      typeof window !== 'undefined' ? window.innerWidth : size.x;
+    const isMobileOrTablet = viewportWidth < MOBILE_BREAKPOINT;
+
+    const isCoveredByDrawer = isMobileOrTablet
+      ? point.y > size.y - MOBILE_SHEET_COVER_PX
+      : point.x > size.x - 390;
     const isOutOfView = !map.getBounds().contains(targetLatLng);
 
     if (isHiddenInsideCluster || isOutOfView) {
       const targetZoom = Math.max(map.getZoom(), POINT_MIN_ZOOM);
       const safeCenter = getDrawerSafeCenter(map, targetLatLng, targetZoom);
-      isProgrammaticMoveRef.current = true;
+      programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
       map.flyTo(safeCenter, targetZoom, { duration: 0.55 });
     } else if (isCoveredByDrawer) {
-      map.panBy(isMobile ? L.point(0, 140) : L.point(190, 0), {
-        animate: true,
-        duration: 0.35,
-      });
+      map.panBy(
+        isMobileOrTablet
+          ? L.point(0, MOBILE_SHEET_PAN_PX)
+          : L.point(DESKTOP_DRAWER_OFFSET_PX, 0),
+        {
+          animate: true,
+          duration: 0.35,
+        }
+      );
     }
   }, [selectedIncident, clusterEnabled]);
 
@@ -837,7 +890,7 @@ export default function IncidentMap({
       focusRequest.incident.lng
     );
     const safeCenter = getDrawerSafeCenter(map, targetLatLng, targetZoom);
-    isProgrammaticMoveRef.current = true;
+    programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
     map.flyTo(safeCenter, targetZoom, { duration: 0.65 });
   }, [focusRequest]);
 
@@ -846,7 +899,7 @@ export default function IncidentMap({
     const map = mapRef.current;
     if (!map || !resetViewNonce) return;
 
-    isProgrammaticMoveRef.current = true;
+    programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
     map.flyTo(
       [
         DASHBOARD_CONFIG.serviceArea.centerLat,

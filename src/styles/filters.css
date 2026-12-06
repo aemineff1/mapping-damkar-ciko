@@ -25,7 +25,7 @@
 }
 
 .filter-header-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -41,8 +41,8 @@
 .filter-reset-link {
   background: transparent;
   border: none;
-  padding: 4px 6px;
-  font-size: 12px;
+  padding: 6px 8px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
@@ -55,23 +55,6 @@
 .filter-reset-link:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.filter-mobile-btn {
-  padding: 4px 8px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-primary);
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-@media (min-width: 640px) {
-  .filter-mobile-btn {
-    display: none;
-  }
 }
 
 .kpi-grid {
@@ -88,14 +71,14 @@
 }
 
 .kpi-label {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 .kpi-value {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
   line-height: 1.25;
   word-break: break-word;
@@ -117,26 +100,31 @@
   color: var(--accent-emerald);
 }
 
-.filter-controls {
+/*
+ * Kontrol filter.
+ *  - Desktop (>= 1024px): grid 2 kolom langsung di sidebar.
+ *  - Mobile / tablet (< 1024px): bottom sheet (aturan ada di mobile.css).
+ */
+.filter-sheet,
+.filter-sheet-panel {
+  display: contents;
+}
+
+.filter-sheet-backdrop,
+.filter-sheet-handle,
+.filter-sheet-header,
+.filter-sheet-footer {
   display: none;
-  grid-template-columns: 1fr;
+}
+
+.filter-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
-.filter-controls--open {
-  display: grid;
-}
-
-@media (min-width: 640px) {
-  .filter-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .filter-span-2 {
-    grid-column: 1 / -1;
-  }
+.filter-span-2 {
+  grid-column: 1 / -1;
 }
 
 .filter-select {
@@ -151,16 +139,10 @@
   cursor: pointer;
 }
 
-@media (min-width: 640px) {
-  .filter-select {
-    font-size: 13px;
-  }
-}
-
 @media (min-width: 1024px) {
   .filter-select {
     height: 32px;
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 
@@ -178,9 +160,22 @@
 }
 
 .kpi-hint {
-  float: right;
-  font-size: 10px;
-  color: var(--text-muted);
+  /* Posisi absolut (bukan float): float menonjol ke baris pertama nilai KPI dan memecah kata */
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--accent-blue);
+}
+
+.kpi-card--interactive {
+  position: relative;
+}
+
+.kpi-card--interactive .kpi-label {
+  padding-right: 20px;
 }
 
 .kpi-modal-backdrop {
@@ -254,12 +249,12 @@
 }
 
 .kpi-mini-box span {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
 .kpi-mini-box strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 800;
 }
 
@@ -288,17 +283,17 @@
 .kpi-record-head {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
 }
 
 .kpi-record-obj {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
 }
 
 .kpi-record-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -329,11 +324,11 @@
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .kpi-bar-top span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -371,7 +366,7 @@
 
 .about-item strong {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--text-primary);
   margin-bottom: 3px;
@@ -379,7 +374,7 @@
 
 .about-item p {
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }

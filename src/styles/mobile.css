@@ -1,0 +1,704 @@
+/*
+ * Layout mobile & tablet (< 1024px)
+ *
+ * - Satu layar penuh tanpa scroll halaman; tiga tab bawah: Peta · Statistik · Daftar.
+ * - Setiap tab hanya punya SATU area scroll (tidak ada lagi scroll bersarang).
+ * - Filter & modal statistik = bottom sheet. Kartu detail = bottom sheet ringkas/lengkap.
+ * - Panel yang tidak aktif disembunyikan dengan `visibility` (bukan display:none) supaya
+ *   peta tetap punya ukuran dan Leaflet tidak perlu menghitung ulang saat tab berganti.
+ *
+ * File ini harus diimpor TERAKHIR di layout.tsx.
+ */
+
+/* Elemen khusus mobile: tersembunyi di desktop */
+.mobile-toolbar,
+.mobile-tabbar,
+.sidebar-meta,
+.mobile-stats-summary {
+  display: none;
+}
+
+/* Kartu detail: di desktop semua isi tampil, tombol ringkas/lengkap tidak dipakai.
+   (Harus berada SEBELUM aturan media query di bawah agar bisa ditimpa.) */
+.detail-toggle {
+  display: none;
+}
+
+.detail-more {
+  display: contents;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (max-width: 1023px) {
+  /* ---------- Kerangka ---------- */
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .topbar {
+    padding: 8px 12px;
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    gap: 8px;
+  }
+
+  .topbar-title-full {
+    display: none;
+  }
+
+  .topbar-title-short {
+    display: inline;
+  }
+
+  .topbar-title {
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: normal;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .topbar-subtitle {
+    display: none;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .topbar-btn {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+  }
+
+  .topbar-btn .btn-label {
+    display: none;
+  }
+
+  /* ---------- Toolbar filter (selalu terlihat di semua tab) ---------- */
+  .mobile-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    flex-shrink: 0;
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .toolbar-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 14px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  .toolbar-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #ffffff;
+    background-color: var(--accent-blue);
+    border-radius: 999px;
+  }
+
+  .toolbar-reset {
+    height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+  }
+
+  .toolbar-count {
+    margin-left: auto;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-align: right;
+  }
+
+  /* ---------- Area kerja: tiga panel bertumpuk ---------- */
+  .workspace {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .sidebar-panel,
+  .map-stage {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    min-height: 0;
+  }
+
+  .sidebar-panel {
+    gap: 0;
+    padding: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    border: none;
+    background-color: var(--bg-app);
+  }
+
+  .map-canvas {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .workspace[data-tab='peta'] .sidebar-panel,
+  .workspace[data-tab='statistik'] .map-stage,
+  .workspace[data-tab='daftar'] .map-stage {
+    visibility: hidden;
+  }
+
+  .workspace[data-tab='statistik'] .incident-list,
+  .workspace[data-tab='daftar'] .kpi-grid,
+  .workspace[data-tab='daftar'] .mobile-stats-summary {
+    display: none;
+  }
+
+  .sidebar-meta {
+    display: block;
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+  }
+
+  /* Header filter versi desktop diganti toolbar; kotak filter tidak perlu bingkai */
+  .filter-box {
+    padding: 0;
+    gap: 0;
+    border: none;
+    background: transparent;
+  }
+
+  .filter-box .filter-header-row {
+    display: none;
+  }
+
+  /* ---------- Statistik (KPI + Ringkasan Mini) ---------- */
+  .kpi-grid {
+    gap: 10px;
+  }
+
+  /* Label di atas, angka di bawah: angka antar kartu tetap sejajar walau label membungkus */
+  .kpi-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 76px;
+    padding: 12px 14px;
+    text-align: left;
+  }
+
+  .kpi-label {
+    font-size: 13px;
+  }
+
+  .kpi-value {
+    margin-top: 4px;
+    font-size: 18px;
+  }
+
+  .workspace[data-tab='statistik'] .mobile-stats-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .mobile-summary-card {
+    padding: 12px 14px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mobile-summary-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+
+  .mobile-summary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mobile-summary-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mobile-summary-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .mobile-summary-name {
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-summary-val {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .mobile-summary-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--bg-elevated);
+    overflow: hidden;
+  }
+
+  .mobile-summary-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--accent-blue);
+  }
+
+  .mobile-summary-fill--amber {
+    background-color: var(--accent-amber);
+  }
+
+  /* ---------- Daftar ---------- */
+  .incident-list {
+    flex: none;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+    gap: 10px;
+  }
+
+  .incident-card {
+    padding: 12px 14px;
+  }
+
+  .incident-object {
+    font-size: 15px;
+  }
+
+  /* ---------- Bottom sheet: filter ---------- */
+  .filter-sheet {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    visibility: visible; /* tetap bisa dibuka dari tab Peta */
+  }
+
+  .filter-sheet--open {
+    display: block;
+  }
+
+  .filter-sheet-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background-color: rgba(15, 23, 42, 0.55);
+  }
+
+  .filter-sheet-panel {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 88vh;
+    max-height: 88dvh;
+    background-color: var(--bg-surface);
+    border-radius: 16px 16px 0 0;
+    box-shadow: var(--shadow-lg);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: sheet-up 0.22s ease-out;
+  }
+
+  .filter-sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 2px;
+    background-color: var(--border-strong);
+  }
+
+  .filter-sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px 4px 16px;
+  }
+
+  .filter-sheet-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+  }
+
+  .filter-sheet-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .filter-sheet-actions .filter-reset-link {
+    min-height: 44px;
+  }
+
+  .filter-controls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+    padding: 4px 16px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .filter-sheet-footer {
+    display: block;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .filter-sheet-apply {
+    width: 100%;
+    height: 48px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+    background-color: var(--accent-blue);
+    border: none;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  /* ---------- Peta ---------- */
+  .map-wrapper .leaflet-touch .leaflet-bar a {
+    width: 44px;
+    height: 44px;
+    line-height: 44px;
+    font-size: 22px;
+  }
+
+  .map-top-controls {
+    top: 10px;
+    left: 66px;
+  }
+
+  .map-chip-btn {
+    min-height: 44px;
+  }
+
+  .detail-close-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* ---------- Kartu detail: bottom sheet ringkas / lengkap (< 1024px) ---------- */
+  .detail-drawer {
+    max-height: 55%;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior: contain;
+  }
+
+  .detail-drawer--expanded {
+    max-height: 82%;
+  }
+
+  .detail-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent-blue);
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  /* Mode ringkas: judul sudah memuat objek, jadi pill objek disembunyikan agar tidak membungkus */
+  .detail-drawer:not(.detail-drawer--expanded) .detail-pill:not(.detail-pill--cause),
+  .detail-drawer:not(.detail-drawer--expanded) .detail-more,
+  .detail-drawer:not(.detail-drawer--expanded) .detail-maps-link {
+    display: none;
+  }
+
+  .detail-maps-link {
+    padding: 14px;
+  }
+
+  /* Tombol bawah (tab) */
+  .mobile-tabbar {
+    display: flex;
+    flex-shrink: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background-color: var(--bg-surface);
+    border-top: 1px solid var(--border-color);
+  }
+
+  .mobile-tab {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 56px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+  }
+
+  .mobile-tab svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .mobile-tab[aria-current='page'] {
+    color: var(--accent-blue);
+  }
+
+  .mobile-tab[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 25%;
+    right: 25%;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background-color: var(--accent-blue);
+  }
+
+  .mobile-tab-count {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 8px);
+    min-width: 20px;
+    padding: 0 5px;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 20px;
+    text-align: center;
+    color: #ffffff;
+    background-color: #475569;
+    border-radius: 999px;
+  }
+
+  .toolbar-filter-btn:focus-visible,
+  .toolbar-reset:focus-visible,
+  .mobile-tab:focus-visible,
+  .filter-sheet-apply:focus-visible,
+  .kpi-card--interactive:focus-visible,
+  .detail-toggle:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+}
+
+/* ---------- Tablet portrait (640 - 1023px) ---------- */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .topbar-title-full {
+    display: inline;
+  }
+
+  .topbar-title-short {
+    display: none;
+  }
+
+  .topbar-title {
+    display: block;
+    white-space: nowrap;
+    font-size: 16px;
+  }
+
+  .topbar-subtitle {
+    display: block;
+  }
+
+  .topbar-btn .btn-label {
+    display: inline;
+  }
+}
+
+/* Kata terpanjang ("Lemahwungkuk") harus muat tanpa terpotong di tengah kata */
+@media (max-width: 419px) {
+  .kpi-value {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 340px) {
+  .kpi-value {
+    font-size: 14px;
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1023px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workspace[data-tab='statistik'] .mobile-stats-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filter-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filter-sheet-panel {
+    left: 0;
+    right: 0;
+    width: min(640px, 100%);
+    margin: 0 auto;
+  }
+}
+
+@media (min-width: 700px) and (max-width: 1023px) {
+  .incident-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+  }
+
+  .incident-empty {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---------- Modal statistik: bottom sheet di ponsel ---------- */
+@media (max-width: 767px) {
+  .kpi-modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .kpi-modal-card {
+    max-width: none;
+    max-height: 88vh;
+    max-height: 88dvh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: sheet-up 0.22s ease-out;
+  }
+
+  .kpi-modal-header {
+    position: relative;
+    padding-top: 18px;
+  }
+
+  .kpi-modal-header::before {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--border-strong);
+    transform: translateX(-50%);
+  }
+
+  .kpi-modal-body {
+    overscroll-behavior: contain;
+  }
+
+  .kpi-bar-row,
+  .kpi-record-card {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-sheet-panel,
+  .kpi-modal-card {
+    animation: none;
+  }
+}
+
+/* ---------- Ponsel landscape (tinggi sangat terbatas) ---------- */
+@media (max-width: 1023px) and (max-height: 480px) and (orientation: landscape) {
+  .topbar {
+    padding-top: calc(4px + env(safe-area-inset-top, 0px));
+    padding-bottom: 4px;
+  }
+
+  .mobile-toolbar {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .mobile-tab {
+    flex-direction: row;
+    gap: 8px;
+    height: 44px;
+  }
+}

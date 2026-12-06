@@ -19,6 +19,9 @@ interface IncidentFiltersProps {
   filteredIncidents: IncidentItem[];
   filters: IncidentFilterState;
   onChange: (next: IncidentFilterState) => void;
+  /** Bottom sheet filter (ponsel/tablet). Di desktop kontrol filter tampil langsung di sidebar. */
+  sheetOpen: boolean;
+  onSheetOpenChange: (open: boolean) => void;
   onZoomToIncident: (item: IncidentItem) => void;
 }
 
@@ -29,9 +32,10 @@ export default function IncidentFilters({
   filteredIncidents,
   filters,
   onChange,
+  sheetOpen,
+  onSheetOpenChange,
   onZoomToIncident,
 }: IncidentFiltersProps) {
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveKpiModal>(null);
 
   useEffect(() => {
@@ -326,7 +330,9 @@ export default function IncidentFilters({
   return (
     <section className="filter-box" aria-label="Filter dan Statistik">
       <div className="filter-header-row">
-        <span className="filter-header-title">FILTER ({mappedCount} TITIK PETA)</span>
+        <span className="filter-header-title">
+          Filter · {mappedCount} dari {filteredIncidents.length} terpetakan
+        </span>
         <div className="filter-header-actions">
           <button
             type="button"
@@ -335,13 +341,6 @@ export default function IncidentFilters({
             onClick={handleReset}
           >
             ↻ Reset
-          </button>
-          <button
-            type="button"
-            className="filter-mobile-btn"
-            onClick={() => setMobileOpen((p) => !p)}
-          >
-            {mobileOpen ? 'Tutup Filter' : 'Filter'}
           </button>
         </div>
       </div>
@@ -365,7 +364,7 @@ export default function IncidentFilters({
           title="Klik untuk lihat waktu tercepat & terlama"
         >
           <div className="kpi-label">
-            Rata-rata ke TKP <span className="kpi-hint">↗</span>
+            Rata-rata ke TKP <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
           <div className="kpi-value kpi-value--blue">{stats.avgResponse}</div>
         </button>
@@ -377,7 +376,7 @@ export default function IncidentFilters({
           title="Klik untuk lihat statistik tiap kecamatan"
         >
           <div className="kpi-label">
-            Kecamatan Terbanyak <span className="kpi-hint">↗</span>
+            Kecamatan Terbanyak <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
           <div className="kpi-value kpi-value--red">
             {topKec ? `${topKec.name} (${topKec.count})` : '-'}
@@ -391,7 +390,7 @@ export default function IncidentFilters({
           title="Klik untuk lihat rincian bulanan / per tahun"
         >
           <div className="kpi-label">
-            {stats.monthCardLabel} <span className="kpi-hint">↗</span>
+            {stats.monthCardLabel} <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
           <div className="kpi-value kpi-value--blue">{stats.monthCardValue}</div>
         </button>
@@ -403,7 +402,7 @@ export default function IncidentFilters({
           title="Klik untuk lihat statistik dugaan penyebab"
         >
           <div className="kpi-label">
-            Penyebab Terbanyak <span className="kpi-hint">↗</span>
+            Penyebab Terbanyak <span className="kpi-hint" aria-hidden="true">›</span>
           </div>
           <div className="kpi-value kpi-value--amber">
             {topCause ? `${topCause.name} (${topCause.count})` : '-'}
@@ -411,8 +410,39 @@ export default function IncidentFilters({
         </button>
       </div>
 
-      {/* 9 Dropdown Filter */}
-      <div className={`filter-controls ${mobileOpen ? 'filter-controls--open' : ''}`}>
+      {/* Filter: grid langsung di desktop, bottom sheet di ponsel/tablet */}
+      <div
+        className={`filter-sheet ${sheetOpen ? 'filter-sheet--open' : ''}`}
+        role={sheetOpen ? 'dialog' : undefined}
+        aria-modal={sheetOpen ? true : undefined}
+        aria-label="Filter kejadian"
+      >
+        <div className="filter-sheet-backdrop" onClick={() => onSheetOpenChange(false)} />
+        <div className="filter-sheet-panel">
+          <div className="filter-sheet-handle" aria-hidden="true" />
+          <div className="filter-sheet-header">
+            <h3 className="filter-sheet-title">Filter</h3>
+            <div className="filter-sheet-actions">
+              <button
+                type="button"
+                className="filter-reset-link"
+                disabled={!hasActiveFilter}
+                onClick={handleReset}
+              >
+                ↻ Reset
+              </button>
+              <button
+                type="button"
+                className="detail-close-btn"
+                aria-label="Tutup filter"
+                onClick={() => onSheetOpenChange(false)}
+              >
+                <span aria-hidden="true">✕</span>
+              </button>
+            </div>
+          </div>
+
+      <div className="filter-controls">
         <select
           className="filter-select"
           aria-label="Filter Tahun"
@@ -540,6 +570,18 @@ export default function IncidentFilters({
           <option value="with_loss">Ada Taksiran Kerugian</option>
           <option value="no_loss">Tanpa / Nihil Kerugian</option>
         </select>
+      </div>
+
+          <div className="filter-sheet-footer">
+            <button
+              type="button"
+              className="filter-sheet-apply"
+              onClick={() => onSheetOpenChange(false)}
+            >
+              Lihat {filteredIncidents.length} kejadian
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Modal / Popover Statistik Detail saat Card KPI diklik */}

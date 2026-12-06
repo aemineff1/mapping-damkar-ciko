@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DASHBOARD_CONFIG } from '@/lib/config';
@@ -20,12 +20,75 @@ interface DashboardClientProps {
   fetchError: string | null;
 }
 
+type MobileTab = 'peta' | 'statistik' | 'daftar';
+
+const KECAMATAN_KOTA_CIREBON = [
+  'Harjamukti',
+  'Kejaksan',
+  'Kesambi',
+  'Lemahwungkuk',
+  'Pekalipan',
+];
+
+const EMPTY_FILTERS: IncidentFilterState = {
+  year: '',
+  month: '',
+  province: '',
+  kabupaten: '',
+  kecamatan: '',
+  desa: '',
+  cause: '',
+  object: '',
+  lossMode: 'all',
+};
+
+const iconProps = {
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+
+function IconMap() {
+  return (
+    <svg {...iconProps}>
+      <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </svg>
+  );
+}
+
+function IconStats() {
+  return (
+    <svg {...iconProps}>
+      <line x1="5" y1="20" x2="5" y2="11" />
+      <line x1="12" y1="20" x2="12" y2="4" />
+      <line x1="19" y1="20" x2="19" y2="14" />
+    </svg>
+  );
+}
+
+function IconList() {
+  return (
+    <svg {...iconProps}>
+      <line x1="9" y1="6" x2="20" y2="6" />
+      <line x1="9" y1="12" x2="20" y2="12" />
+      <line x1="9" y1="18" x2="20" y2="18" />
+      <circle cx="4.5" cy="6" r="1" />
+      <circle cx="4.5" cy="12" r="1" />
+      <circle cx="4.5" cy="18" r="1" />
+    </svg>
+  );
+}
+
 export default function DashboardClient({
   initialIncidents,
   fetchError,
 }: DashboardClientProps) {
   const router = useRouter();
-  const mapStageRef = useRef<HTMLElement | null>(null);
   const [isPending, startTransition] = useTransition();
   const [theme, setTheme] = useState<'dark' | 'light'>(DASHBOARD_CONFIG.defaultTheme);
   const [selectedIncident, setSelectedIncident] = useState<IncidentItem | null>(null);
@@ -35,18 +98,10 @@ export default function DashboardClient({
   } | null>(null);
   const [resetViewNonce, setResetViewNonce] = useState(0);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('peta');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
 
-  const [filters, setFilters] = useState<IncidentFilterState>({
-    year: '',
-    month: '',
-    province: '',
-    kabupaten: '',
-    kecamatan: '',
-    desa: '',
-    cause: '',
-    object: '',
-    lossMode: 'all',
-  });
+  const [filters, setFilters] = useState<IncidentFilterState>(EMPTY_FILTERS);
 
   useEffect(() => {
     const saved = localStorage.getItem('damkar-theme');
@@ -66,6 +121,22 @@ export default function DashboardClient({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [aboutOpen]);
+
+  useEffect(() => {
+    if (!filterSheetOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterSheetOpen(false);
+    };
+    const handleResize = () => {
+      if (window.innerWidth >= 1024) setFilterSheetOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [filterSheetOpen]);
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -95,13 +166,19 @@ export default function DashboardClient({
       if (!kecamatan) {
         return { ...prev, kecamatan: '', desa: '' };
       }
-      const matched = filtered.find(
+      const matched = initialIncidents.find(
         (i) => i.kecamatan.toLowerCase() === kecamatan.toLowerCase()
       );
+      const isKotaKec = KECAMATAN_KOTA_CIREBON.some(
+        (k) => k.toLowerCase() === kecamatan.toLowerCase()
+      );
+      const resolvedKab =
+        matched?.kabupaten || (isKotaKec ? 'Kota Cirebon' : 'Kab. Cirebon');
+
       return {
         ...prev,
         province: 'Jawa Barat',
-        kabupaten: matched?.kabupaten || prev.kabupaten,
+        kabupaten: resolvedKab,
         kecamatan,
         desa: '',
       };
@@ -162,10 +239,7 @@ export default function DashboardClient({
     }));
 
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      mapStageRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
+      setMobileTab('peta');
     }
   }, []);
 
@@ -173,6 +247,34 @@ export default function DashboardClient({
     () => filterIncidents(initialIncidents, filters),
     [initialIncidents, filters]
   );
+
+  const mobileSummary = useMemo(() => {
+    const kecMap = new Map<string, number>();
+    const causeMap = new Map<string, number>();
+
+    filtered.forEach((item) => {
+      const kec = (item.kecamatan || '').trim();
+      if (kec) kecMap.set(kec, (kecMap.get(kec) || 0) + 1);
+
+      const cause = (item.penyebabRapih || '').trim();
+      if (cause) causeMap.set(cause, (causeMap.get(cause) || 0) + 1);
+    });
+
+    const topKec = Array.from(kecMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+
+    const topCauses = Array.from(causeMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+
+    return {
+      topKec,
+      maxKec: topKec[0]?.[1] || 1,
+      topCauses,
+      maxCause: topCauses[0]?.[1] || 1,
+    };
+  }, [filtered]);
 
   const statsHeader = useMemo(() => {
     const inArea = initialIncidents.filter((i) => i.isInServiceArea).length;
@@ -183,6 +285,49 @@ export default function DashboardClient({
     return { inArea, outArea, latestSync };
   }, [initialIncidents]);
 
+  const metaText = [
+    `${statsHeader.inArea} dari ${initialIncidents.length} kejadian terpetakan`,
+    statsHeader.outArea > 0 ? `${statsHeader.outArea} titik di luar area layanan` : '',
+    statsHeader.latestSync ? `Data per ${statsHeader.latestSync} WIB` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
+  const activeFilterCount = [
+    filters.year,
+    filters.month,
+    filters.province || filters.kabupaten || filters.kecamatan || filters.desa,
+    filters.cause,
+    filters.object,
+    filters.lossMode !== 'all' ? 'aktif' : '',
+  ].filter(Boolean).length;
+
+  const applyFilters = (next: IncidentFilterState) => {
+    const isResetAll =
+      !next.year &&
+      !next.month &&
+      !next.province &&
+      !next.kabupaten &&
+      !next.kecamatan &&
+      !next.desa &&
+      !next.cause &&
+      !next.object &&
+      next.lossMode === 'all';
+
+    setFilters(next);
+    setSelectedIncident(null);
+
+    if (isResetAll) {
+      setResetViewNonce((n) => n + 1);
+    }
+  };
+
+  const tabs: { id: MobileTab; label: string; icon: React.ReactNode; count?: number }[] = [
+    { id: 'peta', label: 'Peta', icon: <IconMap /> },
+    { id: 'statistik', label: 'Statistik', icon: <IconStats /> },
+    { id: 'daftar', label: 'Daftar', icon: <IconList />, count: filtered.length },
+  ];
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -191,14 +336,11 @@ export default function DashboardClient({
             🔥
           </div>
           <div>
-            <h1 className="topbar-title">{DASHBOARD_CONFIG.title}</h1>
-            <p className="topbar-subtitle">
-              {statsHeader.inArea} dari {initialIncidents.length} kejadian terpetakan
-              {statsHeader.outArea > 0
-                ? ` • ${statsHeader.outArea} titik di luar area layanan`
-                : ''}
-              {statsHeader.latestSync ? ` • Data per ${statsHeader.latestSync} WIB` : ''}
-            </p>
+            <h1 className="topbar-title">
+              <span className="topbar-title-full">{DASHBOARD_CONFIG.title}</span>
+              <span className="topbar-title-short">{DASHBOARD_CONFIG.shortTitle}</span>
+            </h1>
+            <p className="topbar-subtitle">{metaText}</p>
           </div>
         </div>
 
@@ -210,16 +352,17 @@ export default function DashboardClient({
             aria-label="Tentang Situs dan Teknologi yang Digunakan"
             title="Tentang Situs & Teknologi"
           >
-            !
+            <span aria-hidden="true">i</span>
           </button>
 
           <button
             type="button"
             className="topbar-btn"
             onClick={toggleTheme}
-            aria-label="Ganti Mode Tema"
+            aria-label={theme === 'light' ? 'Aktifkan mode gelap' : 'Aktifkan mode terang'}
           >
-            {theme === 'light' ? '🌙 Dark' : '☀️ Light'}
+            <span aria-hidden="true">{theme === 'light' ? '🌙' : '☀️'}</span>
+            <span className="btn-label"> {theme === 'light' ? 'Gelap' : 'Terang'}</span>
           </button>
 
           <button
@@ -227,8 +370,10 @@ export default function DashboardClient({
             className="topbar-btn"
             disabled={isPending}
             onClick={handleRefresh}
+            aria-label="Muat ulang data"
           >
-            {isPending ? 'Memuat...' : '↻ Refresh Data'}
+            <span aria-hidden="true">↻</span>
+            <span className="btn-label"> {isPending ? 'Memuat...' : 'Muat Ulang'}</span>
           </button>
         </div>
       </header>
@@ -239,48 +384,113 @@ export default function DashboardClient({
         </div>
       )}
 
-      <div className="workspace">
+      <div className="mobile-toolbar">
+        <button
+          type="button"
+          className="toolbar-filter-btn"
+          aria-haspopup="dialog"
+          onClick={() => setFilterSheetOpen(true)}
+        >
+          <span>Filter</span>
+          {activeFilterCount > 0 && (
+            <span className="toolbar-badge" aria-label={`${activeFilterCount} filter aktif`}>
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+        {activeFilterCount > 0 && (
+          <button type="button" className="toolbar-reset" onClick={() => applyFilters(EMPTY_FILTERS)}>
+            ↻ Reset
+          </button>
+        )}
+        <span className="toolbar-count">{filtered.length} kejadian</span>
+      </div>
+
+      <div className="workspace" data-tab={mobileTab}>
         <aside className="sidebar-panel">
-          <IncidentFilters
-            allIncidents={initialIncidents}
-            filteredIncidents={filtered}
-            filters={filters}
-            onChange={(next) => {
-              const isResetAll =
-                !next.year &&
-                !next.month &&
-                !next.province &&
-                !next.kabupaten &&
-                !next.kecamatan &&
-                !next.desa &&
-                !next.cause &&
-                !next.object &&
-                next.lossMode === 'all';
+          <div className="sidebar-sticky-top">
+            <p className="sidebar-meta">{metaText}</p>
+            <IncidentFilters
+              allIncidents={initialIncidents}
+              filteredIncidents={filtered}
+              filters={filters}
+              onChange={applyFilters}
+              sheetOpen={filterSheetOpen}
+              onSheetOpenChange={setFilterSheetOpen}
+              onZoomToIncident={handleZoomToIncident}
+            />
 
-              setFilters(next);
-              setSelectedIncident(null);
+            {/* Ringkasan mini khusus tab Statistik mobile/tablet (< 1024px) */}
+            {(mobileSummary.topKec.length > 0 || mobileSummary.topCauses.length > 0) && (
+              <div className="mobile-stats-summary">
+                {mobileSummary.topKec.length > 0 && (
+                  <section className="mobile-summary-card" aria-label="Top 3 Kecamatan">
+                    <h3 className="mobile-summary-title">Top 3 Kecamatan</h3>
+                    <div className="mobile-summary-list">
+                      {mobileSummary.topKec.map(([name, count]) => (
+                        <div key={name} className="mobile-summary-row">
+                          <div className="mobile-summary-meta">
+                            <span className="mobile-summary-name">{name}</span>
+                            <span className="mobile-summary-val">{count} kejadian</span>
+                          </div>
+                          <div className="mobile-summary-track">
+                            <div
+                              className="mobile-summary-fill"
+                              style={{
+                                width: `${Math.round((count / mobileSummary.maxKec) * 100)}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-              if (isResetAll) {
-                setResetViewNonce((n) => n + 1);
-              }
-            }}
-            onZoomToIncident={handleZoomToIncident}
-          />
+                {mobileSummary.topCauses.length > 0 && (
+                  <section className="mobile-summary-card" aria-label="Penyebab Dominan">
+                    <h3 className="mobile-summary-title">Penyebab Dominan</h3>
+                    <div className="mobile-summary-list">
+                      {mobileSummary.topCauses.map(([name, count]) => (
+                        <div key={name} className="mobile-summary-row">
+                          <div className="mobile-summary-meta">
+                            <span className="mobile-summary-name">{name}</span>
+                            <span className="mobile-summary-val">{count} kejadian</span>
+                          </div>
+                          <div className="mobile-summary-track">
+                            <div
+                              className="mobile-summary-fill mobile-summary-fill--amber"
+                              style={{
+                                width: `${Math.round((count / mobileSummary.maxCause) * 100)}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
 
-          <IncidentList
-            incidents={filtered}
-            selectedId={selectedIncident?.id || null}
-            onSelect={handleZoomToIncident}
-          />
+          <div className="sidebar-list-scroll">
+            <IncidentList
+              incidents={filtered}
+              selectedId={selectedIncident?.id || null}
+              onSelect={handleZoomToIncident}
+            />
+          </div>
         </aside>
 
-        <main ref={mapStageRef} className="map-stage">
+        <main className="map-stage">
           <div className="map-wrapper">
             <IncidentMap
               incidents={filtered}
               selectedIncident={selectedIncident}
               focusRequest={focusRequest}
               resetViewNonce={resetViewNonce}
+              activeKabupaten={filters.kabupaten}
               activeKecamatan={filters.kecamatan}
               activeDesa={filters.desa}
               theme={theme}
@@ -299,7 +509,23 @@ export default function DashboardClient({
         </main>
       </div>
 
-      {/* Modal Info Sistem ("!") */}
+      <nav className="mobile-tabbar" aria-label="Pilih tampilan">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className="mobile-tab"
+            aria-current={mobileTab === tab.id ? 'page' : undefined}
+            onClick={() => setMobileTab(tab.id)}
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+            {tab.count !== undefined && <span className="mobile-tab-count">{tab.count}</span>}
+          </button>
+        ))}
+      </nav>
+
+      {/* Modal Info Sistem ("i") */}
       {aboutOpen && (
         <div
           className="kpi-modal-backdrop"

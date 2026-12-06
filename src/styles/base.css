@@ -45,6 +45,16 @@ body {
   min-width: 0;
 }
 
+/* Tanpa ini pembungkus teks tidak bisa menyusut, sehingga ellipsis tidak pernah bekerja
+   dan judul menimpa tombol di layar sempit. */
+.topbar-brand > div:last-child {
+  min-width: 0;
+}
+
+.topbar-title-short {
+  display: none;
+}
+
 .topbar-logo {
   width: 36px;
   height: 36px;
@@ -68,7 +78,7 @@ body {
 
 .topbar-subtitle {
   margin: 2px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -83,9 +93,9 @@ body {
 }
 
 .topbar-btn {
-  height: 34px;
+  height: 36px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
   background-color: var(--bg-elevated);
@@ -142,7 +152,8 @@ body {
     flex-shrink: 0;
     border-bottom: none;
     border-right: 1px solid var(--border-color);
-    overflow: hidden;
+    overflow-y: auto; /* menggulir hanya bila layar sangat pendek, daripada memotong daftar */
+    overscroll-behavior: contain;
   }
 }
 
@@ -154,7 +165,7 @@ body {
 }
 
 .topbar-btn--icon {
-  width: 34px;
+  width: 36px;
   padding: 0;
   font-weight: 900;
   font-size: 14px;

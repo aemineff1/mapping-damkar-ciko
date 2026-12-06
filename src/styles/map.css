@@ -17,10 +17,34 @@
     height: 100%;
     min-height: 420px;
   }
+
+  .sidebar-panel {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .sidebar-sticky-top {
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--bg-panel);
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .sidebar-list-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-top: 10px;
+  }
 }
 
+/* Dark mode tile peta: kurangi saturasi ungu pada jalan utama & pertajam label jalan */
 .map-tiles-dark {
-  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
+  filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(106%) saturate(82%);
 }
 
 /* Kontrol atas peta: ditaruh di sebelah tombol zoom +/- agar tidak ketutup detail drawer */
@@ -34,8 +58,8 @@
 }
 
 .map-chip-btn {
-  padding: 6px 11px;
-  font-size: 11px;
+  padding: 8px 12px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-primary);
   background-color: var(--bg-surface);
@@ -52,7 +76,7 @@
 
 .map-legend {
   position: absolute;
-  bottom: 24px;
+  bottom: 44px; /* di atas kontrol skala Leaflet (kiri-bawah) agar tidak bertumpuk */
   left: 10px;
   right: 10px;
   width: fit-content;
@@ -66,7 +90,7 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   box-shadow: var(--shadow-lg);
 }
@@ -91,7 +115,7 @@
 
 .map-dot--selected {
   background-color: #dc2626;
-  border: 2px solid #000000;
+  border: 2px solid var(--select-ring);
   box-shadow: none;
 }
 
@@ -109,38 +133,42 @@
   border-top: 2px dashed var(--accent-blue);
 }
 
-/* Mobile (< 768px): Bottom Sheet agar pin merah-hitam tetap terlihat di atas drawer */
+/* Desktop (>= 1024px): Panel detail melayang di sisi kanan peta */
 .detail-drawer {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  top: auto;
-  max-height: 48%;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  left: auto;
+  width: 360px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
   z-index: 600;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   box-shadow: var(--shadow-lg);
-  padding: 12px 14px;
+  padding: 14px 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-/* Desktop & Tablet (>= 768px): Floating Drawer Kanan */
-@media (min-width: 768px) {
+/* Mobile & Tablet (< 1024px): Bottom Sheet penuh agar pin tetap terlihat di atas drawer */
+@media (max-width: 1023px) {
   .detail-drawer {
-    top: 12px;
-    right: 12px;
-    bottom: 12px;
-    left: auto;
-    width: 360px;
-    max-height: none;
-    border-radius: var(--radius-lg);
-    padding: 14px;
-    gap: 12px;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 58dvh;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
   }
 }
 
@@ -152,7 +180,7 @@
 }
 
 .detail-kicker {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent-red);
 }
@@ -162,11 +190,14 @@
   font-size: 16px;
   font-weight: 800;
   line-height: 1.3;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .detail-close-btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background-color: var(--bg-elevated);
@@ -182,7 +213,7 @@
 }
 
 .detail-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 3px 8px;
   border-radius: 999px;
@@ -208,6 +239,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .detail-item--full {
@@ -215,16 +247,19 @@
 }
 
 .detail-label {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--text-secondary);
 }
 
 .detail-val {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .detail-val--loss {
@@ -239,7 +274,7 @@
   border-radius: var(--radius-md);
   background-color: var(--accent-blue);
   color: #ffffff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   text-decoration: none;
 }
@@ -274,30 +309,7 @@
 
 .map-cluster-bubble--selected {
   background: #dc2626;
-  border: 3px solid #000000;
-}
-
-/* Segmented control pengelompokan wilayah */
-.map-group-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--surface-card, rgba(255, 255, 255, 0.94));
-  border: 1px solid var(--border-subtle, rgba(15, 23, 42, 0.14));
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
-  backdrop-filter: blur(8px);
-}
-
-.map-group-segmented .map-chip-btn {
-  border: none;
-  box-shadow: none;
-  padding: 5px 11px;
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 999px;
-  white-space: nowrap;
+  border: 3px solid var(--select-ring);
 }
 
 /* Marker pill kelompok wilayah */
@@ -340,7 +352,7 @@
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #ef4444;
+  background: #dc2626;
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;
@@ -351,4 +363,15 @@
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+/* Layar sentuh: pill wilayah lebih tinggi agar mudah ditekan */
+@media (pointer: coarse) {
+  .region-cluster-pill {
+    padding: 7px 12px 7px 7px;
+  }
+}
+
+.leaflet-control-scale-line {
+  font-size: 12px;
 }
