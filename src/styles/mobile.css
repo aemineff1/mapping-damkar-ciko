@@ -41,6 +41,26 @@
 
 @media (max-width: 1023px) {
   /* ---------- Kerangka ---------- */
+
+  .map-top-controls {
+    top: 10px;
+    left: 66px;
+    right: 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .map-top-controls::-webkit-scrollbar {
+    display: none;
+  }
+
+  .map-mode-btn,
+  .map-region-badge {
+    min-height: 40px;
+  }
+
   .app-shell {
     height: 100vh;
     height: 100dvh;
@@ -68,8 +88,10 @@
     white-space: normal;
     overflow: hidden;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 
   .topbar-subtitle {
@@ -638,6 +660,12 @@
   .filter-select {
     height: var(--touch-target);
     font-size: 16px;
+  }
+
+  .filter-reset-link,
+  .map-mode-btn,
+  .map-region-badge {
+    min-height: var(--touch-target);
   }
 
   .topbar-btn {

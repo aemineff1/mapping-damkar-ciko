@@ -1,6 +1,15 @@
 'use client';
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DASHBOARD_CONFIG } from '@/lib/config';
@@ -44,6 +53,25 @@ const EMPTY_FILTERS: IncidentFilterState = {
   object: '',
   lossMode: 'all',
 };
+
+function subscribeTheme(onStoreChange: () => void) {
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  });
+  return () => observer.disconnect();
+}
+
+function getThemeSnapshot(): 'dark' | 'light' {
+  return document.documentElement.getAttribute('data-theme') === 'dark'
+    ? 'dark'
+    : 'light';
+}
+
+function getThemeServerSnapshot(): 'dark' | 'light' {
+  return DASHBOARD_CONFIG.defaultTheme;
+}
 
 const iconProps = {
   viewBox: '0 0 24 24',
@@ -93,7 +121,11 @@ export default function DashboardClient({
 }: DashboardClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [theme, setTheme] = useState<'dark' | 'light'>(DASHBOARD_CONFIG.defaultTheme);
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    getThemeSnapshot,
+    getThemeServerSnapshot
+  );
   const [selectedIncident, setSelectedIncident] = useState<IncidentItem | null>(null);
   const [focusRequest, setFocusRequest] = useState<{
     incident: IncidentItem;
@@ -110,14 +142,6 @@ export default function DashboardClient({
   const aboutTitleId = useId();
   useDialogA11y(aboutOpen, () => setAboutOpen(false), aboutRef);
 
-  // Tema awal sudah diterapkan oleh skrip di layout.tsx (sebelum render). Di sini state
-  // React cukup disinkronkan dengan atribut yang sudah terpasang.
-  useEffect(() => {
-    const applied = document.documentElement.getAttribute('data-theme');
-    setTheme(applied === 'dark' ? 'dark' : 'light');
-  }, []);
-
-  // Escape & focus-trap filter sheet ditangani di IncidentFilters (useDialogA11y).
   useEffect(() => {
     if (!filterSheetOpen) return;
     const handleResize = () => {
@@ -129,11 +153,10 @@ export default function DashboardClient({
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
     try {
       localStorage.setItem('damkar-theme', next);
     } catch {
-      /* penyimpanan diblokir (mis. mode privat): tema tetap berlaku untuk sesi ini */
+      /* penyimpanan diblokir: tema tetap berlaku untuk sesi ini */
     }
     document.documentElement.setAttribute('data-theme', next);
   };
@@ -241,7 +264,6 @@ export default function DashboardClient({
     [initialIncidents, filters]
   );
 
-  // Peringkat dihitung sekali dan dipakai bersama KPI (IncidentFilters) & ringkasan Top 3 ini.
   const rankings = useIncidentRankings(initialIncidents, filtered, filters);
 
   const topSummary = useMemo(() => {
@@ -423,10 +445,8 @@ export default function DashboardClient({
 
             {hasTopSummary && (
               <>
-                {/* Mobile/tablet (< 1024px): selalu terbuka di tab Statistik */}
                 <StatsSummary summary={topSummary} className="mobile-stats-summary" />
 
-                {/* Desktop (≥ 1024px): panel lipat agar sidebar tidak penuh */}
                 <details className="desktop-stats-summary">
                   <summary>Ringkasan Top 3</summary>
                   <StatsSummary summary={topSummary} className="stats-summary-body" />
@@ -486,7 +506,6 @@ export default function DashboardClient({
         ))}
       </nav>
 
-      {/* Modal Info Sistem ("i") */}
       {aboutOpen && (
         <div className="kpi-modal-backdrop" onClick={() => setAboutOpen(false)}>
           <div
@@ -525,8 +544,8 @@ export default function DashboardClient({
                 <strong>Peta & Batas Administratif</strong>
                 <p>
                   Leaflet.js dengan peta dasar OpenStreetMap (OSM) dan poligon batas
-                  administratif Kota Cirebon beserta 5 kecamatan dari Overpass / Nominatim
-                  OSM.
+                  administratif Kota Cirebon beserta kecamatan & kelurahan dari Overpass /
+                  Nominatim OSM.
                 </p>
               </div>
 

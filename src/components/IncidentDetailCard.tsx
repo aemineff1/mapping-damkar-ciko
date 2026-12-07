@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { IncidentItem } from '@/lib/types';
 import { formatDurationMinutes, formatShortRupiah } from '@/lib/incidentUtils';
 
@@ -13,12 +13,9 @@ export default function IncidentDetailCard({
   incident,
   onClose,
 }: IncidentDetailCardProps) {
-  // Di ponsel kartu ini berupa bottom sheet: ringkas dulu, detail lengkap bila diminta.
-  const [expanded, setExpanded] = useState(false);
-  const incidentId = incident?.id;
-  useEffect(() => {
-    setExpanded(false);
-  }, [incidentId]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const incidentId = incident?.id ?? null;
+  const expanded = incidentId !== null && expandedId === incidentId;
 
   if (!incident) return null;
 
@@ -29,8 +26,6 @@ export default function IncidentDetailCard({
       ? incident.mapsUrl
       : '';
 
-  // Waktu ke TKP: durasi tercatat → tampil menit; jam ada tapi selisihnya tak wajar → minta dicek;
-  // selain itu "Belum dicatat" (bukan "-" yang ambigu antara kosong dan tidak berlaku).
   const hasBothTimes = Boolean(incident.berangkatPukul && incident.tibaPukul);
   const tkpValue =
     incident.waktuKeTkpMenit !== null
@@ -46,7 +41,6 @@ export default function IncidentDetailCard({
     .filter(Boolean)
     .join(' · ');
 
-  // Timeline respons: setiap langkah tampil walau belum dicatat, agar kelengkapan laporan terlihat.
   const timelineSteps: { label: string; time: string }[] = [
     ...(incident.pukul && incident.pukul !== '00:00'
       ? [{ label: 'Kejadian dilaporkan', time: incident.pukul }]
@@ -116,7 +110,7 @@ export default function IncidentDetailCard({
           className="detail-toggle"
           style={{ gridColumn: '1 / -1' }}
           aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
+          onClick={() => setExpandedId(expanded ? null : incidentId)}
         >
           {expanded ? 'Ringkas ▴' : 'Lihat detail lengkap ▾'}
         </button>

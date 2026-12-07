@@ -1,40 +1,6 @@
 import { DASHBOARD_CONFIG } from './config';
 import type { IncidentFilterState, IncidentItem } from './types';
 
-export interface IncidentRecord {
-  id: string;
-  timestamp: string;
-  tanggal: string; // YYYY-MM-DD
-  waktu: string; // HH:mm
-  sortKey: number; // Epoch ms untuk urutkan terbaru di atas
-  jenisKejadian: string;
-  lokasi: string;
-  mapsUrl: string;
-  lat: number | null;
-  lng: number | null;
-  hasValidCoords: boolean;
-  desa: string;
-  kecamatan: string;
-  kabupaten: string;
-  provinsi: string;
-  wilayahKoordinat: string;
-  sumberTitik: string;
-  isGeocodeFailed: boolean;
-  objekAsli: string;
-  objekRapih: string;
-  penyebabAsli: string;
-  penyebabRapih: string;
-  kerugianAsli: string;
-  kerugianNominal: number;
-  luasTerbakar: string;
-  armada: string;
-  personel: string;
-  peleton: string;
-  responseTime: string;
-  unsurEksternal: string;
-  keterangan: string;
-}
-
 export const ORDERED_MONTHS = [
   { value: '01', label: 'Januari' },
   { value: '02', label: 'Februari' },
@@ -158,6 +124,8 @@ export const ADMIN_CANONICAL_MAP: Record<string, string> = {
   'lemah wungkuk': 'Lemahwungkuk',
   'lemahwungku': 'Lemahwungkuk',
   'lemahwungkuk': 'Lemahwungkuk',
+  'kesepuhan': 'Kasepuhan',
+  'kasepuhan': 'Kasepuhan',
   'karyamula': 'Karyamulya',
   'karya mulya': 'Karyamulya',
   'karyamulya': 'Karyamulya',
@@ -729,7 +697,7 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
   const maxRadiusKm = serviceArea.radiusKm ?? 45;
 
   const seenIdBase = new Map<string, number>();
-  const items: (IncidentItem & { sortKey: number })[] = [];
+  const items: { item: IncidentItem; sortKey: number }[] = [];
 
   for (let r = 1; r < matrix.length; r++) {
     const row = matrix[r];
@@ -771,7 +739,8 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
 
     const dateMeta = formatDateIndonesian(tanggal);
     const sumberNorm = normalizeSumberTitik(getCell(row, col.sumber));
-    const kerugianAsli = getCell(row, col.kerugianAsli);
+    const rawKerugian = getCell(row, col.kerugianAsli);
+    const kerugianAsli = /^[-–—.]+$/.test(rawKerugian) ? '' : rawKerugian;
     const savedNominalStr = getCell(row, col.kerugianNominal).replace(/[^\d]/g, '');
     const savedNominal = savedNominalStr ? parseInt(savedNominalStr, 10) : 0;
     const kerugianNominal =
@@ -828,59 +797,68 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
         : null;
 
     items.push({
-      id: buildStableIncidentId(timestamp, lokasi, tanggal, waktu, count),
       sortKey: computeIncidentSortKey(tanggal, waktu, timestamp),
-      hari: getCell(row, col.hari) || dateMeta.hari,
-      tanggal,
-      tanggalFormatted: dateMeta.tanggalFormatted,
-      tanggalSumber: rawTanggal ? 'Form' : 'Timestamp',
-      pukul: waktu,
-      pukulFormatted: waktu ? `${waktu} WIB` : '-',
-      year: dateMeta.year,
-      month: dateMeta.month,
-      lokasi: lokasi || '-',
-      mapsUrl: getCell(row, col.maps),
-      provinsi: admin.provinsi,
-      kabupaten: admin.kabupaten,
-      kecamatan: admin.kecamatan,
-      desa: admin.desa,
-      wilayahRingkas: wilayahRingkas || admin.kabupaten || '-',
-      objek: objekAsli || objekRapih,
-      objekRapih,
-      status: getCell(row, col.status) || 'Selesai',
-      penyebabRaw: penyebabRaw || '-',
-      penyebabRapih,
-      waktuKeTkpMenit,
-      durasiPemadamanMenit: durasiMenit,
-      durasi: durasiRaw || '-',
-      unit: getCell(row, col.armada) || '-',
-      luas: getCell(row, col.luas) || '-',
-      timeline: cleanTimelineText(timelineRaw),
-      berangkatPukul: formatClock(berangkatClock),
-      tibaPukul: formatClock(tibaClock),
-      pelaksana: getCell(row, col.pelaksana),
-      awalPemadamanPukul: formatClock(awalPemadamanClock),
-      awalPendinginanPukul: formatClock(awalPendinginanClock),
-      selesaiPukul: formatClock(selesaiClock),
-      totalDiLokasiMenit: minutesBetween(tibaClock, selesaiClock),
-      posBerangkat: normalizePosBerangkat(getCell(row, col.pelaksana)),
-      peleton: getCell(row, col.peleton) || '-',
-      jumlahPersonel: getCell(row, col.personel) || '-',
-      unsurEksternal: getCell(row, col.unsurEksternal) || '-',
-      kerugianText:
-        kerugianAsli ||
-        (kerugianNominal > 0 ? formatRupiahCompact(kerugianNominal) : 'Nihil / Tidak Tercatat'),
-      kerugianNominal,
-      hasKerugian: kerugianNominal > 0,
-      lat,
-      lng,
-      sumberTitik: sumberNorm.label,
-      isInServiceArea,
-      lastSync: getCell(row, col.lastSync),
+      item: {
+        id: buildStableIncidentId(timestamp, lokasi, tanggal, waktu, count),
+        hari: getCell(row, col.hari) || dateMeta.hari,
+        tanggal,
+        tanggalFormatted: dateMeta.tanggalFormatted,
+        tanggalSumber: rawTanggal ? 'Form' : 'Timestamp',
+        pukul: waktu,
+        pukulFormatted: waktu ? `${waktu} WIB` : '-',
+        year: dateMeta.year,
+        month: dateMeta.month,
+        lokasi: lokasi || '-',
+        mapsUrl: getCell(row, col.maps),
+        provinsi: admin.provinsi,
+        kabupaten: admin.kabupaten,
+        kecamatan: admin.kecamatan,
+        desa: admin.desa,
+        wilayahRingkas: wilayahRingkas || admin.kabupaten || '-',
+        objek: objekAsli || objekRapih,
+        objekRapih,
+        status: getCell(row, col.status) || 'Selesai',
+        penyebabRaw: penyebabRaw || '-',
+        penyebabRapih,
+        waktuKeTkpMenit,
+        durasiPemadamanMenit: durasiMenit,
+        durasi: durasiRaw || '-',
+        unit: getCell(row, col.armada) || '-',
+        luas: getCell(row, col.luas) || '-',
+        timeline: cleanTimelineText(timelineRaw),
+        berangkatPukul: formatClock(berangkatClock),
+        tibaPukul: formatClock(tibaClock),
+        pelaksana: getCell(row, col.pelaksana),
+        awalPemadamanPukul: formatClock(awalPemadamanClock),
+        awalPendinginanPukul: formatClock(awalPendinginanClock),
+        selesaiPukul: formatClock(selesaiClock),
+        totalDiLokasiMenit: minutesBetween(tibaClock, selesaiClock),
+        posBerangkat: normalizePosBerangkat(getCell(row, col.pelaksana)),
+        peleton: getCell(row, col.peleton) || '-',
+        jumlahPersonel: getCell(row, col.personel) || '-',
+        unsurEksternal: getCell(row, col.unsurEksternal) || '-',
+        kerugianText:
+          kerugianAsli ||
+          (kerugianNominal > 0 ? formatRupiahCompact(kerugianNominal) : 'Nihil / Tidak Tercatat'),
+        kerugianNominal,
+        hasKerugian: kerugianNominal > 0,
+        lat,
+        lng,
+        sumberTitik: sumberNorm.label,
+        isInServiceArea,
+        lastSync: getCell(row, col.lastSync),
+      },
     });
   }
 
-  return sortIncidentsNewestFirst(items).map(({ sortKey: _omit, ...item }) => item);
+  return items
+    .sort((a, b) => {
+      if (b.sortKey !== a.sortKey) return b.sortKey - a.sortKey;
+      const da = `${a.item.tanggal || ''} ${a.item.pukul || ''}`;
+      const db = `${b.item.tanggal || ''} ${b.item.pukul || ''}`;
+      return db.localeCompare(da);
+    })
+    .map((entry) => entry.item);
 }
 
 export function formatRupiahCompact(nominal: number): string {
