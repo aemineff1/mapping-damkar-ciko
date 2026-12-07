@@ -47,9 +47,23 @@ export interface IncidentItem {
   durasiPemadamanMenit: number | null;
   durasi: string;
   unit: string;
-  media: string;
   luas: string;
+  /** Teks timeline dari sheet, sudah dibersihkan dari template kosong ("Waktu tiba : -"). */
   timeline: string;
+  /** Jam berangkat menuju TKP (HH:mm) — kosong bila belum dicatat. */
+  berangkatPukul: string;
+  /** Jam tiba di lokasi (HH:mm) — kosong bila belum dicatat. */
+  tibaPukul: string;
+  /** Isi kolom Pelaksana apa adanya. */
+  pelaksana: string;
+  /** Jam awal pemadaman / awal pendinginan / selesai operasi (HH:mm) — kosong bila belum dicatat. */
+  awalPemadamanPukul: string;
+  awalPendinginanPukul: string;
+  selesaiPukul: string;
+  /** Menit dari tiba di lokasi sampai selesai operasi. */
+  totalDiLokasiMenit: number | null;
+  /** Pos/kantor tempat petugas berangkat (dinormalisasi dari Pelaksana), mis. "Kantor DPKP Bima". */
+  posBerangkat: string;
   peleton: string;
   jumlahPersonel: string;
   unsurEksternal: string;

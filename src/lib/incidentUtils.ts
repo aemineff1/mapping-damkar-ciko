@@ -466,11 +466,107 @@ function haversineDistanceKm(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function parseMinutes(raw: string): number | null {
-  const m = String(raw || '').match(/(\d+)/);
-  if (!m) return null;
-  const val = parseInt(m[1], 10);
-  return Number.isFinite(val) ? val : null;
+/** Batas wajar waktu menuju TKP. Di atas ini hampir pasti salah input (mis. jam dikira menit). */
+const MAX_TRAVEL_MINUTES = 240;
+
+/**
+ * Durasi dalam menit dari isian bebas: "12", "12 menit", "1 jam 20 menit", "1,5 jam".
+ * Jam dinding seperti "14.35" / "14:35" BUKAN durasi dan ditolak (null) — sebelumnya
+ * parser mengambil angka pertama sehingga "14.35" terbaca sebagai 14 menit.
+ */
+function parseDurationMinutes(raw: string): number | null {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s || /^[-–—.]+$/.test(s)) return null;
+  if (/^\d{1,2}\s*[:.]\s*\d{2}(\s*(wib|wit|wita))?$/.test(s)) return null;
+
+  const jam = s.match(/(\d+(?:[.,]\d+)?)\s*jam/);
+  const menit = s.match(/(\d+(?:[.,]\d+)?)\s*(?:menit|mnt|min)\b/);
+  if (jam || menit) {
+    const h = jam ? parseFloat(jam[1].replace(',', '.')) : 0;
+    const m = menit ? parseFloat(menit[1].replace(',', '.')) : 0;
+    return Math.round(h * 60 + m);
+  }
+
+  const plain = s.match(/^(\d+(?:[.,]\d+)?)$/);
+  return plain ? Math.round(parseFloat(plain[1].replace(',', '.'))) : null;
+}
+
+/** Jam dinding "14.35" / "14:35" / "14.35 WIB" → menit sejak 00:00, atau null. */
+function parseClockMinutes(raw: string): number | null {
+  const m = String(raw || '').match(/(?:^|[^\d])([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)(?!\d)/);
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+}
+
+function formatClock(totalMinutes: number | null): string {
+  if (totalMinutes === null) return '';
+  const hh = Math.floor(totalMinutes / 60).toString().padStart(2, '0');
+  const mm = (totalMinutes % 60).toString().padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/** Selisih berangkat → tiba (menit). Menangani lewat tengah malam (23:55 → 00:08 = 13). */
+function travelMinutesFromClock(dep: number | null, arr: number | null): number | null {
+  if (dep === null || arr === null) return null;
+  const diff = (arr - dep + 1440) % 1440;
+  return diff <= MAX_TRAVEL_MINUTES ? diff : null;
+}
+
+/** Ambil jam yang tertulis setelah label di teks bebas: "Waktu tiba dilokasi : 14.35". */
+function extractLabeledClock(text: string, label: RegExp): number | null {
+  const src = String(text || '');
+  const rx = new RegExp(`(?:${label.source})\\s*[:=]?\\s*(\\d{1,2}\\s*[:.]\\s*\\d{2})`, 'i');
+  const m = src.match(rx);
+  return m ? parseClockMinutes(m[1]) : null;
+}
+
+const LABEL_MENUJU = /(?:waktu\s*)?(?:menuju|berangkat)\s*(?:ke\s*)?(?:tkp|lokasi)?/;
+const LABEL_TIBA = /(?:waktu\s*)?tiba\s*(?:di\s*)?(?:lokasi|tkp)/;
+
+/**
+ * Sisakan hanya narasi timeline: buang pasangan "label : -" / "label :" yang kosong (template
+ * form yang tidak diisi) dan pasangan "Waktu tiba dilokasi : 14.35" yang jamnya sudah
+ * ditampilkan terstruktur sebagai langkah berangkat/tiba.
+ */
+function cleanTimelineText(raw: string): string {
+  const pairWithClock = (label: RegExp) =>
+    new RegExp(`(?:${label.source})\\s*[:=]?\\s*\\d{1,2}\\s*[:.]\\s*\\d{2}(?:\\s*wib)?`, 'gi');
+  return String(raw || '')
+    .replace(
+      /\b(?:waktu|jam|pukul)\s+[a-z ]{2,30}?\s*:\s*[-–—]?\s*(?=(?:waktu|jam|pukul)\b|$)/gi,
+      ''
+    )
+    .replace(pairWithClock(LABEL_TIBA), '')
+    .replace(pairWithClock(LABEL_MENUJU), '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;|·-]+|[\s,;|·-]+$/g, '')
+    .trim();
+}
+
+/** Pelaksana = pos/kantor tempat petugas berangkat. */
+const POS_BERANGKAT: { match: RegExp; label: string }[] = [
+  { match: /\bbima\b/i, label: 'Kantor DPKP Bima' },
+  { match: /\bharjamukti\b/i, label: 'Pos DPKP Harjamukti' },
+];
+
+function normalizePosBerangkat(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s || /^[-–—]+$/.test(s)) return '';
+  const known = POS_BERANGKAT.find((p) => p.match.test(s));
+  if (known) return known.label;
+  return /^lainnya$/i.test(s) ? '' : s;
+}
+
+/** "1 jam 45 menit" / "25 menit" dari total menit. */
+export function formatDurationMinutes(total: number): string {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m} menit`;
+  return m === 0 ? `${h} jam` : `${h} jam ${m} menit`;
+}
+
+/** Selisih a → b dalam menit (menangani lewat tengah malam), null bila salah satu kosong. */
+function minutesBetween(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : (b - a + 1440) % 1440;
 }
 
 export function sortIncidentsNewestFirst<T extends { sortKey?: number; tanggal?: string; pukul?: string }>(
@@ -544,6 +640,8 @@ function normHeader(h: string): string {
     .trim();
 }
 
+let lastColumnDiagnosticKey = '';
+
 export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
   const matrix = parseCsvMatrix(csvText);
   if (matrix.length < 2) return [];
@@ -582,8 +680,21 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
     kerugianNominal: headers.indexOf('Kerugian_Nominal'),
     luas: findCol([/\bluas\b/]),
     armada: findCol([/\bunit\b/, /\barmada\b/]),
-    media: findCol([/\bmedia\b/]),
     timeline: findCol([/\btimeline\b/, /\bkronologi\b/]),
+    berangkat: findCol([
+      /\bwaktu\s*menuju\s*(?:tkp|lokasi)\b/,
+      /\bmenuju\s*(?:tkp|lokasi)\b/,
+      /^(?!.*\b(?:pelaksana|pos|kantor)\b).*\b(?:waktu|jam|pukul)\s*berangkat\b/,
+    ]),
+    tiba: findCol([
+      /\b(?:waktu|jam|pukul)\s*tiba\b/,
+      /\btiba\s*(?:di\s*)?(?:lokasi|tkp)\b/,
+    ]),
+    // Harus persis "Pelaksana": header "Petugas pelaksana eksternal ..." BUKAN pos berangkat.
+    pelaksana: findCol([/^pelaksana$/]),
+    awalPemadaman: findCol([/\bawal\s*pemadaman\b/]),
+    awalPendinginan: findCol([/\bawal\s*pendinginan\b/]),
+    selesai: findCol([/\bselesai\s*operasi\b/, /^selesai$/]),
     personel: findCol([/\bjumlah\s*personel\b/, /\bpersonel\b/]),
     peleton: findCol([/\bpeleton\b/, /\bregu\b/, /\bshift\b/]),
     waktuKeTkp: findCol([/\bwaktu\s*ke\s*tkp\b/, /\bresponse\s*time\b/, /\bwaktu\s*tanggap\b/]),
@@ -595,6 +706,20 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
 
   const getCell = (row: string[], idx: number): string =>
     idx >= 0 && idx < row.length ? String(row[idx] || '').trim() : '';
+
+  // Diagnostik: bantu menemukan header sheet yang tidak dikenali (muncul di log server, sekali per susunan header).
+  const missingGroups: string[] = [];
+  if (col.berangkat < 0 && col.tiba < 0 && col.waktuKeTkp < 0) {
+    missingGroups.push('waktu respons (menuju TKP / tiba di lokasi / waktu ke TKP)');
+  }
+  if (col.pelaksana < 0) missingGroups.push('Pelaksana');
+  const diagKey = `${missingGroups.join(',')}|${headers.join('|')}`;
+  if (missingGroups.length > 0 && diagKey !== lastColumnDiagnosticKey) {
+    lastColumnDiagnosticKey = diagKey;
+    console.warn(
+      `[parseIncidents] Kolom tidak ditemukan: ${missingGroups.join('; ')}. Header sheet: ${headers.join(' | ')}`
+    );
+  }
 
   const serviceArea = DASHBOARD_CONFIG.serviceArea as {
     centerLat: number;
@@ -670,8 +795,37 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
       .join(', ');
 
     const waktuKeTkpRaw = getCell(row, col.waktuKeTkp);
+    const berangkatRaw = getCell(row, col.berangkat);
+    const tibaRaw = getCell(row, col.tiba);
+    const timelineRaw = getCell(row, col.timeline);
     const durasiPemadamanRaw = getCell(row, col.durasiPemadaman);
-    const durasiRaw = getCell(row, col.durasi) || durasiPemadamanRaw || waktuKeTkpRaw;
+    const durasiSheetRaw = getCell(row, col.durasi) || durasiPemadamanRaw;
+    const awalPemadamanClock = parseClockMinutes(getCell(row, col.awalPemadaman));
+    const awalPendinginanClock = parseClockMinutes(getCell(row, col.awalPendinginan));
+    const selesaiClock = parseClockMinutes(getCell(row, col.selesai));
+
+    // Jam berangkat & tiba: kolom khusus dulu, lalu teks berlabel di kolom timeline / waktu ke TKP.
+    const textSources = `${timelineRaw} ${waktuKeTkpRaw}`;
+    const berangkatClock =
+      parseClockMinutes(berangkatRaw) ?? extractLabeledClock(textSources, LABEL_MENUJU);
+    const tibaClock = parseClockMinutes(tibaRaw) ?? extractLabeledClock(textSources, LABEL_TIBA);
+
+    // Waktu ke TKP (menit): durasi yang diisi petugas → selisih jam tiba − berangkat →
+    // "Waktu menuju TKP" bila ternyata berisi durasi. Nilai di luar batas wajar dibuang.
+    // Durasi penanganan: isian sheet → selisih awal pemadaman s/d selesai operasi.
+    // (Total penanganan TIDAK boleh jatuh ke waktu ke TKP: itu dua hal berbeda.)
+    const durasiMenit =
+      parseDurationMinutes(durasiSheetRaw) ?? minutesBetween(awalPemadamanClock, selesaiClock);
+    const durasiRaw = durasiSheetRaw || (durasiMenit !== null ? formatDurationMinutes(durasiMenit) : '');
+
+    const keTkpCandidate =
+      parseDurationMinutes(waktuKeTkpRaw) ??
+      travelMinutesFromClock(berangkatClock, tibaClock) ??
+      (berangkatClock === null ? parseDurationMinutes(berangkatRaw) : null);
+    const waktuKeTkpMenit =
+      keTkpCandidate !== null && keTkpCandidate >= 0 && keTkpCandidate <= MAX_TRAVEL_MINUTES
+        ? keTkpCandidate
+        : null;
 
     items.push({
       id: buildStableIncidentId(timestamp, lokasi, tanggal, waktu, count),
@@ -696,13 +850,20 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
       status: getCell(row, col.status) || 'Selesai',
       penyebabRaw: penyebabRaw || '-',
       penyebabRapih,
-      waktuKeTkpMenit: parseMinutes(waktuKeTkpRaw),
-      durasiPemadamanMenit: parseMinutes(durasiPemadamanRaw),
+      waktuKeTkpMenit,
+      durasiPemadamanMenit: durasiMenit,
       durasi: durasiRaw || '-',
       unit: getCell(row, col.armada) || '-',
-      media: getCell(row, col.media) || '-',
       luas: getCell(row, col.luas) || '-',
-      timeline: getCell(row, col.timeline),
+      timeline: cleanTimelineText(timelineRaw),
+      berangkatPukul: formatClock(berangkatClock),
+      tibaPukul: formatClock(tibaClock),
+      pelaksana: getCell(row, col.pelaksana),
+      awalPemadamanPukul: formatClock(awalPemadamanClock),
+      awalPendinginanPukul: formatClock(awalPendinginanClock),
+      selesaiPukul: formatClock(selesaiClock),
+      totalDiLokasiMenit: minutesBetween(tibaClock, selesaiClock),
+      posBerangkat: normalizePosBerangkat(getCell(row, col.pelaksana)),
       peleton: getCell(row, col.peleton) || '-',
       jumlahPersonel: getCell(row, col.personel) || '-',
       unsurEksternal: getCell(row, col.unsurEksternal) || '-',

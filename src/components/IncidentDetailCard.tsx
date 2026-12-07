@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { IncidentItem } from '@/lib/types';
-import { formatShortRupiah } from '@/lib/incidentUtils';
+import { formatDurationMinutes, formatShortRupiah } from '@/lib/incidentUtils';
 
 interface IncidentDetailCardProps {
   incident: IncidentItem | null;
@@ -28,6 +28,38 @@ export default function IncidentDetailCard({
       : incident.mapsUrl && /^https?:\/\//i.test(incident.mapsUrl)
       ? incident.mapsUrl
       : '';
+
+  // Waktu ke TKP: durasi tercatat → tampil menit; jam ada tapi selisihnya tak wajar → minta dicek;
+  // selain itu "Belum dicatat" (bukan "-" yang ambigu antara kosong dan tidak berlaku).
+  const hasBothTimes = Boolean(incident.berangkatPukul && incident.tibaPukul);
+  const tkpValue =
+    incident.waktuKeTkpMenit !== null
+      ? `${incident.waktuKeTkpMenit} menit`
+      : hasBothTimes
+        ? 'Periksa data'
+        : 'Belum dicatat';
+  const tkpIsEmpty = incident.waktuKeTkpMenit === null;
+  const tkpSub = [
+    incident.posBerangkat ? `dari ${incident.posBerangkat}` : '',
+    hasBothTimes ? `${incident.berangkatPukul} → ${incident.tibaPukul} WIB` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // Timeline respons: setiap langkah tampil walau belum dicatat, agar kelengkapan laporan terlihat.
+  const timelineSteps: { label: string; time: string }[] = [
+    ...(incident.pukul && incident.pukul !== '00:00'
+      ? [{ label: 'Kejadian dilaporkan', time: incident.pukul }]
+      : []),
+    {
+      label: `Berangkat${incident.posBerangkat ? ` dari ${incident.posBerangkat}` : ''}`,
+      time: incident.berangkatPukul,
+    },
+    { label: 'Tiba di lokasi', time: incident.tibaPukul },
+    { label: 'Awal pemadaman', time: incident.awalPemadamanPukul },
+    { label: 'Awal pendinginan', time: incident.awalPendinginanPukul },
+    { label: 'Selesai operasi', time: incident.selesaiPukul },
+  ];
 
   const lossDisplay = incident.hasKerugian
     ? formatShortRupiah(incident.kerugianNominal)
@@ -70,9 +102,8 @@ export default function IncidentDetailCard({
 
         <div className="detail-item">
           <span className="detail-label">Waktu ke TKP</span>
-          <span className="detail-val">
-            {incident.waktuKeTkpMenit !== null ? `${incident.waktuKeTkpMenit} menit` : '-'}
-          </span>
+          <span className={`detail-val ${tkpIsEmpty ? 'detail-val--muted' : ''}`}>{tkpValue}</span>
+          {tkpSub && <span className="detail-sub">{tkpSub}</span>}
         </div>
 
         <div className="detail-item">
@@ -99,17 +130,18 @@ export default function IncidentDetailCard({
           )}
 
           <div className="detail-item">
-            <span className="detail-label">Durasi Pemadaman</span>
-            <span className="detail-val">
-              {incident.durasiPemadamanMenit !== null
-                ? `${incident.durasiPemadamanMenit} menit`
-                : incident.durasi}
-            </span>
+            <span className="detail-label">Durasi Penanganan</span>
+            <span className="detail-val">{incident.durasi}</span>
           </div>
 
           <div className="detail-item">
-            <span className="detail-label">Total Penanganan</span>
-            <span className="detail-val">{incident.durasi}</span>
+            <span className="detail-label">Total di Lokasi</span>
+            <span className="detail-val">
+              {incident.totalDiLokasiMenit !== null
+                ? formatDurationMinutes(incident.totalDiLokasiMenit)
+                : '-'}
+            </span>
+            <span className="detail-sub">sejak tiba sampai selesai</span>
           </div>
 
           <div className="detail-item">
@@ -120,11 +152,6 @@ export default function IncidentDetailCard({
           <div className="detail-item">
             <span className="detail-label">Unit / Armada</span>
             <span className="detail-val">{incident.unit}</span>
-          </div>
-
-          <div className="detail-item">
-            <span className="detail-label">Media Pemadam</span>
-            <span className="detail-val">{incident.media}</span>
           </div>
 
           <div className="detail-item">
@@ -139,7 +166,23 @@ export default function IncidentDetailCard({
 
           <div className="detail-item detail-item--full">
             <span className="detail-label">Timeline Respons</span>
-            <span className="detail-val">{incident.timeline}</span>
+            <ol className="detail-steps">
+              {timelineSteps.map((step) => (
+                <li key={step.label} className="detail-step">
+                  <span className="detail-step-label">{step.label}</span>
+                  <span className={`detail-step-val ${step.time ? '' : 'detail-step-val--muted'}`}>
+                    {step.time ? `${step.time} WIB` : 'Belum dicatat'}
+                  </span>
+                </li>
+              ))}
+              {incident.waktuKeTkpMenit !== null && (
+                <li className="detail-step">
+                  <span className="detail-step-label">Waktu tempuh</span>
+                  <span className="detail-step-val">{incident.waktuKeTkpMenit} menit</span>
+                </li>
+              )}
+            </ol>
+            {incident.timeline && <span className="detail-sub">{incident.timeline}</span>}
           </div>
 
           <div className="detail-item detail-item--full">

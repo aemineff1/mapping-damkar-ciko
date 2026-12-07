@@ -24,9 +24,9 @@
     overflow: hidden;
   }
 
-  /* Blok KPI + filter boleh menyusut (flex-shrink) dan menggulir sendiri bila layar pendek;
-     daftar kejadian tetap menyisakan minimal 160px (min-height di bawah). Di layar cukup
-     tinggi tidak ada yang tergulir. */
+  /* Blok KPI + filter mengambil tinggi isinya; hanya bila layar terlalu pendek ia menyusut
+     dan menggulir sendiri. Daftar kejadian memakai flex-basis 0 (lihat di bawah) sehingga
+     panjang daftar TIDAK ikut memeras blok ini, dan selalu menyisakan minimal 160px. */
   .sidebar-sticky-top {
     flex: 0 1 auto;
     overflow-y: auto;
@@ -40,11 +40,34 @@
   }
 
   .sidebar-list-scroll {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 160px;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-top: 10px;
+  }
+}
+
+/* Laptop berlayar pendek (mis. 1366x768): jangan bagi sidebar jadi dua area gulir kecil.
+   Seluruh sidebar menggulir sebagai satu kesatuan: filter & KPI selalu utuh di atas,
+   daftar kejadian mengikuti di bawahnya. */
+@media (min-width: 1024px) and (max-height: 880px) {
+  .sidebar-panel {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .sidebar-sticky-top {
+    flex: 0 0 auto;
+    max-height: none;
+    overflow: visible;
+    position: static;
+  }
+
+  .sidebar-list-scroll {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
   }
 }
 
@@ -380,4 +403,51 @@
 
 .leaflet-control-scale-line {
   font-size: 12px;
+}
+/* ---------- Detail kejadian: waktu ke TKP & timeline respons ---------- */
+.detail-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.detail-val--muted {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.detail-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.detail-step {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.detail-step-label {
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.detail-step-val {
+  flex-shrink: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.detail-step-val--muted {
+  font-weight: 600;
+  color: var(--text-secondary);
 }
