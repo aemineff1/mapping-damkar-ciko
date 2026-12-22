@@ -42,7 +42,6 @@ const KELURAHAN_TO_KEC_KOTA: Record<string, string> = {
   sukapura: 'Kejaksan',
   lemahwungkuk: 'Lemahwungkuk',
   kasepuhan: 'Lemahwungkuk',
-  kesepuhan: 'Lemahwungkuk',
   panjunan: 'Lemahwungkuk',
   pegambiran: 'Lemahwungkuk',
   pekalipan: 'Pekalipan',
@@ -51,17 +50,10 @@ const KELURAHAN_TO_KEC_KOTA: Record<string, string> = {
   pekalangan: 'Pekalipan',
 };
 
-const CANONICAL_KELURAHAN_NAME: Record<string, string> = {
-  kesepuhan: 'Kasepuhan',
-  'kebon baru': 'Kebonbaru',
-  karyamula: 'Karyamulya',
-};
-
 function cleanRegionName(raw: string): string {
-  const cleaned = String(raw || '')
+  return String(raw || '')
     .replace(/^(?:Kota|Kabupaten|Kab\.?|Kecamatan|Kec\.?|Kelurahan|Kel\.?|Desa)\s+/i, '')
     .trim();
-  return CANONICAL_KELURAHAN_NAME[cleaned.toLowerCase()] || cleaned;
 }
 
 function stitchOuterWays(
@@ -70,10 +62,7 @@ function stitchOuterWays(
   const segments: number[][][] = [];
 
   members.forEach((m) => {
-    // Beberapa relasi batas di OSM (termasuk Kasepuhan) memakai role kosong ("") untuk garis luar.
-    const role = (m.role || '').trim();
-    if (role && role !== 'outer') return;
-    if (!Array.isArray(m.geometry) || m.geometry.length < 2) return;
+    if (m.role !== 'outer' || !Array.isArray(m.geometry) || m.geometry.length < 2) return;
     const coords = m.geometry.map((pt) => [pt.lon, pt.lat]);
     segments.push(coords);
   });
@@ -134,31 +123,12 @@ function parseElementsToFeatures(
   forcedLevel?: 'city' | 'kecamatan' | 'desa'
 ): AdminBoundaryFeature[] {
   const features: AdminBoundaryFeature[] = [];
-  const seenKeys = new Set<string>();
 
   elements.forEach((el) => {
     const tags = el.tags || {};
     const adminLevel = tags.admin_level;
     const rawName = tags.name || tags['name:id'] || '';
     if (!rawName || !el.members) return;
-
-    const effectiveLevel =
-      forcedLevel ||
-      (adminLevel === '5'
-        ? 'city'
-        : adminLevel === '6'
-          ? 'kecamatan'
-          : adminLevel === '7' || adminLevel === '8'
-            ? 'desa'
-            : undefined);
-
-    if (!effectiveLevel) return;
-
-    // Jika admin_level=8 dari Overpass, ambil hanya kelurahan resmi Kota Cirebon (hindari RW/dusun).
-    if (!forcedLevel && adminLevel === '8') {
-      const candidate = cleanRegionName(rawName).toLowerCase();
-      if (!KELURAHAN_TO_KEC_KOTA[candidate]) return;
-    }
 
     const rings = stitchOuterWays(el.members);
     if (rings.length === 0) return;
@@ -171,11 +141,17 @@ function parseElementsToFeatures(
             coordinates: rings.map((r) => [r]),
           };
 
-    if (effectiveLevel === 'city') {
-      const dedupeKey = `city:${rawName.toLowerCase()}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
+    const effectiveLevel =
+      forcedLevel ||
+      (adminLevel === '5'
+        ? 'city'
+        : adminLevel === '6'
+          ? 'kecamatan'
+          : adminLevel === '7'
+            ? 'desa'
+            : undefined);
 
+    if (effectiveLevel === 'city') {
       features.push({
         type: 'Feature',
         properties: {
@@ -187,10 +163,6 @@ function parseElementsToFeatures(
       });
     } else if (effectiveLevel === 'kecamatan') {
       const kecName = cleanRegionName(rawName);
-      const dedupeKey = `kec:${kecName.toLowerCase()}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
-
       features.push({
         type: 'Feature',
         properties: {
@@ -206,9 +178,6 @@ function parseElementsToFeatures(
         KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()] ||
         cleanRegionName(tags['is_in:district'] || '');
       const isKota = Boolean(KELURAHAN_TO_KEC_KOTA[desaName.toLowerCase()]);
-      const dedupeKey = `desa:${desaName.toLowerCase()}:${mappedKec.toLowerCase()}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
 
       features.push({
         type: 'Feature',
@@ -216,7 +185,7 @@ function parseElementsToFeatures(
           name: desaName,
           level: 'desa',
           kecamatan: mappedKec,
-          kabupaten: isKota ? 'Kota Cirebon' : 'Kab. Cirebon',
+          kabupaten: isKota ? 'Kota Cirebon' : 'Kabupaten Cirebon',
         },
         geometry,
       });
@@ -271,7 +240,7 @@ export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollect
     }
   }
 
-  // 1. Utamakan file statis lokal di public/geo/*.json jika tersedia
+  // 1. Utamakan file statis lokal di public/geo/*.json (0 ms, anti-429 & anti-CORS di Vercel)
   const staticFeatures = await loadFromStaticFiles();
   if (staticFeatures.length > 0) {
     const collection: AdminBoundaryCollection = {
@@ -291,13 +260,13 @@ export async function loadCirebonAdminBoundaries(): Promise<AdminBoundaryCollect
     return collection;
   }
 
-  // 2. Fallback ke Overpass API (mencakup admin_level 7 & 8 agar Kelurahan Kasepuhan ikut terbaca)
+  // 2. Fallback ke Overpass jika file lokal tidak tersedia
   const overpassQuery = `
     [out:json][timeout:25];
     (
       relation["boundary"="administrative"]["admin_level"="5"]["name"~"Kota Cirebon",i];
       relation["boundary"="administrative"]["admin_level"="6"](-6.82,108.45,-6.66,108.62);
-      relation["boundary"="administrative"]["admin_level"~"^(7|8)$"](-6.82,108.45,-6.66,108.62);
+      relation["boundary"="administrative"]["admin_level"="7"](-6.82,108.45,-6.66,108.62);
     );
     out geom;
   `;

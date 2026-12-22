@@ -111,8 +111,16 @@ body {
 .topbar-btn:focus-visible,
 .filter-select:focus-visible,
 .incident-card:focus-visible,
-.detail-close-btn:focus-visible {
-  outline: 2px solid var(--accent-blue);
+.detail-close-btn:focus-visible,
+.detail-maps-link:focus-visible,
+.filter-reset-link:focus-visible,
+.map-chip-btn:focus-visible,
+.level-trigger:focus-visible,
+.level-opt:focus-visible,
+.color-toggle-btn:focus-visible,
+.kpi-record-card:focus-visible,
+.kpi-bar-row:focus-visible {
+  outline: 2px solid var(--accent-blue-text);
   outline-offset: 2px;
 }
 
@@ -202,5 +210,50 @@ body {
   padding: 0;
   font-weight: 900;
   font-size: 14px;
-  color: var(--accent-blue);
+  color: var(--accent-blue-text);
+}
+
+.topbar-btn--lang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--accent-blue-text);
+}
+
+.topbar-btn--link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-decoration: none;
+  color: var(--accent-blue-text);
+}
+
+.app-shell--embed .topbar {
+  padding: 6px 12px;
+  gap: 8px;
+}
+
+.app-shell--embed .topbar-logo {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+}
+
+.app-shell--embed .topbar-title {
+  font-size: 14px;
+}
+
+.app-shell--embed .topbar-subtitle {
+  display: none;
+}
+
+.app-shell--embed .topbar-btn {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
 }

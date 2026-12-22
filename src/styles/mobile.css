@@ -41,26 +41,6 @@
 
 @media (max-width: 1023px) {
   /* ---------- Kerangka ---------- */
-
-  .map-top-controls {
-    top: 10px;
-    left: 66px;
-    right: 10px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-
-  .map-top-controls::-webkit-scrollbar {
-    display: none;
-  }
-
-  .map-mode-btn,
-  .map-region-badge {
-    min-height: 40px;
-  }
-
   .app-shell {
     height: 100vh;
     height: 100dvh;
@@ -88,10 +68,8 @@
     white-space: normal;
     overflow: hidden;
     display: -webkit-box;
-    -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
+    -webkit-box-orient: vertical;
   }
 
   .topbar-subtitle {
@@ -156,10 +134,11 @@
     height: 44px;
     padding: 0 10px;
     font-size: 13px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    background: transparent;
-    border: none;
+    font-weight: 700;
+    color: var(--text-primary);
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
     cursor: pointer;
   }
 
@@ -409,7 +388,9 @@
     left: 66px;
   }
 
-  .map-chip-btn {
+  .map-chip-btn,
+  .level-trigger,
+  .color-toggle-btn {
     min-height: 44px;
   }
 
@@ -420,13 +401,13 @@
 
   /* ---------- Kartu detail: bottom sheet ringkas / lengkap (< 1024px) ---------- */
   .detail-drawer {
-    max-height: 55%;
+    max-height: 58dvh;
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     overscroll-behavior: contain;
   }
 
   .detail-drawer--expanded {
-    max-height: 82%;
+    max-height: 82dvh;
   }
 
   .detail-toggle {
@@ -438,22 +419,26 @@
     min-height: 44px;
     font-size: 14px;
     font-weight: 700;
-    color: var(--accent-blue);
+    color: var(--accent-blue-text);
     background-color: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
     cursor: pointer;
   }
 
-  /* Mode ringkas: judul sudah memuat objek, jadi pill objek disembunyikan agar tidak membungkus */
+  /* Mode ringkas: judul sudah memuat objek, jadi pill objek & detail tambahan disembunyikan.
+     Tombol Google Maps tetap tampil agar akses navigasi lapangan cukup 1 tap. */
   .detail-drawer:not(.detail-drawer--expanded) .detail-pill:not(.detail-pill--cause),
-  .detail-drawer:not(.detail-drawer--expanded) .detail-more,
-  .detail-drawer:not(.detail-drawer--expanded) .detail-maps-link {
+  .detail-drawer:not(.detail-drawer--expanded) .detail-more {
     display: none;
   }
 
   .detail-maps-link {
-    padding: 14px;
+    padding: 12px 14px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   /* Tombol bawah (tab) */
@@ -488,7 +473,7 @@
   }
 
   .mobile-tab[aria-current='page'] {
-    color: var(--accent-blue);
+    color: var(--accent-blue-text);
   }
 
   .mobile-tab[aria-current='page']::before {
@@ -653,6 +638,19 @@
     gap: 8px;
     height: 44px;
   }
+
+  .map-legend {
+    bottom: 8px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    gap: 4px 8px;
+  }
+
+  .map-toast {
+    bottom: 52px;
+    padding: 4px 6px 4px 12px;
+    font-size: 12px;
+  }
 }
 /* ---------- Target sentuh di layar ≥ 1024px berpointer kasar (iPad landscape, layar sentuh) ----------
    Aturan 44px di atas hanya berlaku < 1024px; tablet landscape jatuh ke layout desktop. */
@@ -660,12 +658,6 @@
   .filter-select {
     height: var(--touch-target);
     font-size: 16px;
-  }
-
-  .filter-reset-link,
-  .map-mode-btn,
-  .map-region-badge {
-    min-height: var(--touch-target);
   }
 
   .topbar-btn {
@@ -679,7 +671,9 @@
   }
 
   .filter-reset-link,
-  .map-chip-btn {
+  .map-chip-btn,
+  .level-trigger,
+  .color-toggle-btn {
     min-height: var(--touch-target);
   }
 

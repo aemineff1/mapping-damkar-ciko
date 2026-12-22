@@ -21,6 +21,8 @@ export const OBJECT_OPTIONS = [
 export type CauseCategory = (typeof CAUSE_OPTIONS)[number];
 export type ObjectCategory = (typeof OBJECT_OPTIONS)[number];
 
+export type KerugianStatus = 'ok' | 'nihil' | 'unknown' | 'review';
+
 export interface IncidentItem {
   id: string;
   hari: string;
@@ -68,6 +70,15 @@ export interface IncidentItem {
   jumlahPersonel: string;
   unsurEksternal: string;
   kerugianText: string;
+  /** Jumlah korban per kolom form. null = kolom kosong (belum dicatat); 0 = tertulis "-"/nihil. */
+  korbanSelamat: number | null;
+  korbanMeninggal: number | null;
+  korbanLukaBakar: number | null;
+  korbanLukaLain: number | null;
+  /** Isian korban memuat lebih dari satu angka (mis. "2 dewasa 1 anak") → hitungan perlu dicek. */
+  korbanAmbigu: boolean;
+  /** Status isian kerugian: ok = tercatat, nihil = tidak ada, unknown = belum dicatat/tak terbaca, review = ambigu/rentang/≥ Rp 1 M. */
+  kerugianStatus: KerugianStatus;
   kerugianNominal: number;
   hasKerugian: boolean;
   lat: number | null;

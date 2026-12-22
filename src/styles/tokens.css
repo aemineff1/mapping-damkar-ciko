@@ -6,13 +6,20 @@
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #5b6b82; /* ≥ 4.5:1 di atas latar app, permukaan, dan elevated */
 
   --border-color: #e2e8f0;
   --border-strong: #cbd5e1;
+  /* Batas kontrol formulir (select/input): WCAG 1.4.11 butuh ≥ 3:1 terhadap latarnya */
+  --border-control: #8391a5;
 
   --accent-red: #dc2626;
+  /* Merah sebagai TEKS kecil: di dark mode harus lebih terang agar ≥ 4.5:1 */
+  --accent-red-text: #dc2626;
+  /* Warna halo garis batas peta (lihat .boundary-line) */
+  --map-halo: #ffffff;
   --accent-amber: #b45309;
+  --accent-amber-text: #b45309;
   --accent-blue: #2563eb;
   /* Latar tombol/badge dengan teks putih: harus tetap ≥ 4.5:1 di kedua tema */
   --accent-blue-solid: #2563eb;
@@ -40,9 +47,13 @@
 
   --border-color: #1e293b;
   --border-strong: #334155;
+  --border-control: #64748b;
 
   --accent-red: #ef4444;
+  --accent-red-text: #f87171;
+  --map-halo: #0b1120;
   --accent-amber: #f59e0b;
+  --accent-amber-text: #fbbf24;
   --accent-blue: #3b82f6;
   --accent-blue-solid: #2563eb;
   --accent-blue-text: #60a5fa;

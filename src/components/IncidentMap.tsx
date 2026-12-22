@@ -9,6 +9,56 @@ import {
   AdminBoundaryCollection,
   loadCirebonAdminBoundaries,
 } from '@/lib/cirebonGeo';
+import {
+  BOUNDARY_CLASS,
+  DESA_FILL,
+  DESA_FILL_SELECTED,
+  KEC_FILL,
+  KEC_FILL_SELECTED,
+  PIN_COLOR,
+  PIN_SELECTED_COLOR,
+  boundaryColors,
+} from '@/lib/mapPalette';
+import { buildCountScale, ZERO_FILL, type CountScale } from '@/lib/choropleth';
+import {
+  DESA_ZOOM,
+  INITIAL_CITY_ZOOM,
+  KECAMATAN_ZOOM,
+  POINT_MIN_ZOOM,
+  isCompactPills,
+  paintLevelFor,
+  resolveGroupLevel,
+  type AdminGroupLevel,
+  type GroupMode,
+} from '@/lib/groupLevel';
+
+import { getUiText, type AppLang } from '@/lib/i18n';
+
+/** Keadaan pewarnaan wilayah; dibaca lewat ref agar handler hover Leaflet tidak memakai nilai basi. */
+interface PaintState {
+  level: 'kecamatan' | 'desa' | null;
+  kecScale: CountScale;
+  desaScale: CountScale;
+  kecCounts: Record<string, number>;
+  desaCounts: Record<string, number>;
+}
+
+/** Isi poligon kecamatan: berwarna menurut jumlah bila dicat, selain itu isi biru tipis seperti semula. */
+function kecFill(p: PaintState, kec: string, isSelected: boolean) {
+  const count = p.kecCounts[kec.toLowerCase()] || 0;
+  if (p.level === 'kecamatan') {
+    return { fillColor: p.kecScale.colorFor(count), fillOpacity: count > 0 ? (isSelected ? 0.62 : 0.5) : 0.1 };
+  }
+  return { fillColor: isSelected ? KEC_FILL_SELECTED : KEC_FILL, fillOpacity: isSelected ? 0.14 : 0.03 };
+}
+
+function desaFill(p: PaintState, desa: string, isSelected: boolean) {
+  const count = p.desaCounts[desa.toLowerCase()] || 0;
+  if (p.level === 'desa') {
+    return { fillColor: p.desaScale.colorFor(count), fillOpacity: count > 0 ? (isSelected ? 0.66 : 0.55) : 0.1 };
+  }
+  return { fillColor: isSelected ? DESA_FILL_SELECTED : DESA_FILL, fillOpacity: isSelected ? 0.18 : 0.04 };
+}
 
 interface IncidentMapProps {
   incidents: IncidentItem[];
@@ -19,6 +69,7 @@ interface IncidentMapProps {
   activeKecamatan: string;
   activeDesa?: string;
   theme: 'dark' | 'light';
+  lang?: AppLang;
   onSelectIncident: (item: IncidentItem) => void;
   onSelectKecamatan: (kecamatan: string) => void;
   onSelectKabupaten?: (kabupaten: string) => void;
@@ -26,23 +77,17 @@ interface IncidentMapProps {
   onZoomOutClearFilter?: (level: 'desa' | 'kecamatan' | 'kabupaten') => void;
 }
 
-type AdminGroupLevel = 'kabupaten' | 'kecamatan' | 'desa' | 'point';
-type GroupMode = 'auto' | AdminGroupLevel;
-type HeatTier = 0 | 1 | 2 | 3 | 4;
-
-const INITIAL_CITY_ZOOM = 12; // Skala 3 km = tingkat Kota/Kab
-const KECAMATAN_ZOOM = 13;    // Skala 1 km = tingkat Kecamatan
-const DESA_ZOOM = 14;         // Skala 500 m = tingkat Kel/Desa
-const POINT_MIN_ZOOM = 15;    // Zoom >= 15 pecah jadi pin individual
-const RESET_REGION_ZOOM = 10; // Zoom-out sangat jauh baru melepas filter wilayah
 
 const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-const MOBILE_BREAKPOINT = 1024;
-const DESKTOP_DRAWER_OFFSET_PX = 186;
 
+const MOBILE_BREAKPOINT = 1024;
+const DESKTOP_DRAWER_OFFSET_PX = 186; // Setengah dari drawer kanan (360px + 12px)
+
+// Jendela waktu (ms) untuk membedakan gerakan peta otomatis vs. gerakan pengguna.
 const PROGRAMMATIC_WINDOW_MS = 1500;
 const SKIP_AUTOFIT_WINDOW_MS = 1500;
 
+// Ukuran sheet detail di ponsel/tablet (ringkas) agar pin tidak tertutup. Lihat mobile.css (.detail-drawer).
 const MOBILE_SHEET_OFFSET_PX = 150;
 const MOBILE_SHEET_COVER_PX = 300;
 const MOBILE_SHEET_PAN_PX = 160;
@@ -60,103 +105,14 @@ interface RegionCluster {
   items: MappableIncident[];
 }
 
-const LEVEL_RANK: Record<AdminGroupLevel, number> = {
-  kabupaten: 0,
-  kecamatan: 1,
-  desa: 2,
-  point: 3,
-};
-
-function getGroupLevelByZoom(zoom: number): AdminGroupLevel {
-  if (zoom <= 12) return 'kabupaten';
-  if (zoom === 13) return 'kecamatan';
-  if (zoom === 14) return 'desa';
-  return 'point';
-}
-
-/**
- * Di mode Auto, pengelompokan mengikuti zoom NAMUN sadar filter aktif:
- * - Jika Kecamatan dipilih -> minimal dikunci di Kel/Desa (zoom-out tetap menampilkan seluruh kelurahan di kecamatan tsb).
- * - Jika Kota/Kab dipilih -> minimal dikunci di Kecamatan.
- */
-function resolveEffectiveGroupLevel(
-  mode: GroupMode,
-  zoom: number,
-  activeKabupaten: string,
-  activeKecamatan: string,
-  activeDesa: string
-): AdminGroupLevel {
-  if (mode !== 'auto') return mode;
-
-  const zoomLevel = getGroupLevelByZoom(zoom);
-  let minLevel: AdminGroupLevel = 'kabupaten';
-  if (activeDesa) minLevel = 'point';
-  else if (activeKecamatan) minLevel = 'desa';
-  else if (activeKabupaten) minLevel = 'kecamatan';
-
-  return LEVEL_RANK[zoomLevel] >= LEVEL_RANK[minLevel] ? zoomLevel : minLevel;
-}
-
-/** Skala 5 tingkat (0 = Nihil, 1 = Sedikit, 2 = Sedang, 3 = Banyak, 4 = Terbanyak). */
-function getHeatTier(count: number, maxCount: number): HeatTier {
-  if (count <= 0 || maxCount <= 0) return 0;
-  const ratio = count / maxCount;
-  if (ratio <= 0.25) return 1;
-  if (ratio <= 0.5) return 2;
-  if (ratio <= 0.75) return 3;
-  return 4;
-}
-
-function getPolygonHeatStyle(
-  tier: HeatTier,
-  isSelected: boolean,
-  theme: 'dark' | 'light',
-  level: 'kecamatan' | 'desa'
-): L.PathOptions {
-  const isDark = theme === 'dark';
-
-  const fillColors: Record<HeatTier, string> = {
-    0: isDark ? '#475569' : '#94a3b8',
-    1: isDark ? '#facc15' : '#eab308', // Sedikit (Kuning)
-    2: isDark ? '#fb923c' : '#f97316', // Sedang (Oranye)
-    3: isDark ? '#f87171' : '#ef4444', // Banyak (Merah Terang)
-    4: isDark ? '#dc2626' : '#b91c1c', // Terbanyak (Merah Pekat)
-  };
-
-  const fillOpacities: Record<HeatTier, number> = {
-    0: isDark ? 0.06 : 0.04,
-    1: isDark ? 0.24 : 0.2,
-    2: isDark ? 0.32 : 0.28,
-    3: isDark ? 0.4 : 0.36,
-    4: isDark ? 0.5 : 0.45,
-  };
-
-  const baseStroke =
-    level === 'desa'
-      ? isDark
-        ? '#34d399'
-        : '#047857'
-      : isDark
-        ? '#38bdf8'
-        : '#0369a1';
-
-  const selectedStroke = isDark ? '#38bdf8' : '#1d4ed8';
-
-  return {
-    color: isSelected ? selectedStroke : tier > 0 ? fillColors[tier] : baseStroke,
-    weight: isSelected ? 3 : level === 'desa' ? 1.4 : 1.6,
-    dashArray: isSelected ? undefined : level === 'desa' ? '3, 4' : '5, 5',
-    fillColor: fillColors[tier],
-    fillOpacity: isSelected ? Math.max(fillOpacities[tier], 0.24) : fillOpacities[tier],
-  };
-}
-
+/** Layar sentuh butuh area tekan lebih besar (jari ≈ 40px, kursor ≈ 14px). */
 function getMarkerRadii(): { base: number; selected: number } {
   const coarse =
     typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
   return coarse ? { base: 10, selected: 13 } : { base: 7, selected: 10 };
 }
 
+/** Cincin pin terpilih: hitam di tema terang, kuning di tema gelap. */
 function getSelectedRing(theme: 'dark' | 'light'): string {
   return theme === 'dark' ? '#fbbf24' : '#000000';
 }
@@ -167,36 +123,6 @@ function escapeHtml(raw: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-function getSpreadLatLng(
-  items: MappableIncident[]
-): Map<string, [number, number]> {
-  const buckets = new Map<string, MappableIncident[]>();
-  items.forEach((item) => {
-    const key = `${item.lat.toFixed(6)},${item.lng.toFixed(6)}`;
-    const list = buckets.get(key) || [];
-    list.push(item);
-    buckets.set(key, list);
-  });
-
-  const coords = new Map<string, [number, number]>();
-  buckets.forEach((group) => {
-    if (group.length === 1) {
-      coords.set(group[0].id, [group[0].lat, group[0].lng]);
-      return;
-    }
-    const radiusDeg = 0.00014;
-    group.forEach((item, idx) => {
-      const angle = (2 * Math.PI * idx) / group.length;
-      coords.set(item.id, [
-        item.lat + radiusDeg * Math.sin(angle),
-        item.lng + radiusDeg * Math.cos(angle),
-      ]);
-    });
-  });
-
-  return coords;
 }
 
 function groupIncidentsByRegion(
@@ -280,14 +206,6 @@ function getDrawerSafeCenter(
   return map.unproject(projected.add(offset), zoom);
 }
 
-const MODE_OPTIONS: { id: GroupMode; label: string }[] = [
-  { id: 'auto', label: 'Auto' },
-  { id: 'kabupaten', label: 'Kota/Kab' },
-  { id: 'kecamatan', label: 'Kecamatan' },
-  { id: 'desa', label: 'Kel/Desa' },
-  { id: 'point', label: 'Titik' },
-];
-
 export default function IncidentMap({
   incidents,
   selectedIncident,
@@ -297,12 +215,14 @@ export default function IncidentMap({
   activeKecamatan,
   activeDesa = '',
   theme,
+  lang = 'id',
   onSelectIncident,
   onSelectKecamatan,
   onSelectKabupaten,
   onSelectDesa,
   onZoomOutClearFilter,
 }: IncidentMapProps) {
+  const t = getUiText(lang);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
@@ -319,24 +239,33 @@ export default function IncidentMap({
   const prevZoomRef = useRef<number>(INITIAL_CITY_ZOOM);
   const programmaticUntilRef = useRef<number>(0);
   const themeRef = useRef(theme);
+  const levelMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [boundaryData, setBoundaryData] =
     useState<AdminBoundaryCollection | null>(null);
-const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selectedIncident?.id ?? ''}`;
-  const [modeState, setModeState] = useState<{
-    mode: GroupMode;
-    triggerKey: string;
-  }>({
-    mode: 'auto',
-    triggerKey: autoTriggerKey,
-  });
+  const [groupMode, setGroupMode] = useState<GroupMode>('auto');
+  const [levelMenuOpen, setLevelMenuOpen] = useState(false);
+  const [colorByCount, setColorByCount] = useState(true);
 
-  const groupMode: GroupMode =
-    modeState.triggerKey === autoTriggerKey ? modeState.mode : 'auto';
-
-  const setGroupMode = (nextMode: GroupMode) => {
-    setModeState({ mode: nextMode, triggerKey: autoTriggerKey });
-  };  const [currentZoom, setCurrentZoom] = useState(INITIAL_CITY_ZOOM);
+  useEffect(() => {
+    if (!levelMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (levelMenuRef.current && !levelMenuRef.current.contains(e.target as Node)) {
+        setLevelMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLevelMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [levelMenuOpen]);
+  const clusterEnabled = groupMode !== 'point';
+  const [currentZoom, setCurrentZoom] = useState(INITIAL_CITY_ZOOM);
 
   const onSelectIncidentRef = useRef(onSelectIncident);
   const onSelectKecamatanRef = useRef(onSelectKecamatan);
@@ -346,8 +275,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
   const activeKabRef = useRef(activeKabupaten);
   const activeKecRef = useRef(activeKecamatan);
   const activeDesaRef = useRef(activeDesa);
-  const kecStyleMapRef = useRef<Record<string, L.PathOptions>>({});
-  const desaStyleMapRef = useRef<Record<string, L.PathOptions>>({});
+  const paintRef = useRef<PaintState>({ level: null, kecScale: buildCountScale([]), desaScale: buildCountScale([]), kecCounts: {}, desaCounts: {} });
 
   useEffect(() => {
     themeRef.current = theme;
@@ -359,31 +287,9 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     activeKabRef.current = activeKabupaten;
     activeKecRef.current = activeKecamatan;
     activeDesaRef.current = activeDesa;
-  }, [
-    theme,
-    onSelectIncident,
-    onSelectKecamatan,
-    onSelectKabupaten,
-    onSelectDesa,
-    onZoomOutClearFilter,
-    activeKabupaten,
-    activeKecamatan,
-    activeDesa,
-  ]);
+  });
 
   const selectedId = selectedIncident?.id || null;
-
-  const activeGroupLevel: AdminGroupLevel = resolveEffectiveGroupLevel(
-    groupMode,
-    currentZoom,
-    activeKabupaten,
-    activeKecamatan,
-    activeDesa
-  );
-
-  // Tampilkan batas Kel/Desa baik saat zoom dekat (>= 14) MAUPUN saat mode Kel/Desa dipilih
-  const showDesaBoundaries =
-    activeGroupLevel === 'desa' || currentZoom >= DESA_ZOOM;
 
   const mappableIncidents = useMemo(
     () =>
@@ -405,11 +311,6 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     return map;
   }, [incidents]);
 
-  const maxKecCount = useMemo(() => {
-    const vals = Object.values(kecCounts);
-    return vals.length > 0 ? Math.max(...vals) : 0;
-  }, [kecCounts]);
-
   const desaCounts = useMemo(() => {
     const map: Record<string, number> = {};
     incidents.forEach((item) => {
@@ -421,12 +322,27 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     return map;
   }, [incidents]);
 
-  const maxDesaCount = useMemo(() => {
-    const vals = Object.values(desaCounts);
-    return vals.length > 0 ? Math.max(...vals) : 0;
-  }, [desaCounts]);
+  // Level kelompok: lihat resolveGroupLevel (lib/groupLevel.ts). "Otomatis" mengikuti zoom; level yang dikunci
+  // (termasuk yang menempel setelah drill-down) tetap berlaku saat zoom out.
+  const activeGroupLevel: AdminGroupLevel = resolveGroupLevel(groupMode, currentZoom);
 
-  // 1. Inisialisasi peta di zoom 12
+  // Batas kel/desa juga tampil saat level Kel/Desa aktif walau zoom masih jauh.
+  const showDesaBoundaries = currentZoom >= DESA_ZOOM || activeGroupLevel === 'desa';
+
+  // Pewarnaan menurut jumlah: skala dihitung dari data yang sedang tampil (ikut filter).
+  const kecScale = useMemo(() => buildCountScale(Object.values(kecCounts)), [kecCounts]);
+  const desaScale = useMemo(() => buildCountScale(Object.values(desaCounts)), [desaCounts]);
+  const paintLevel = paintLevelFor(activeGroupLevel, colorByCount);
+  const activeScale: CountScale | null =
+    paintLevel === 'kecamatan' ? kecScale : paintLevel === 'desa' ? desaScale : null;
+  useEffect(() => {
+    paintRef.current = { level: paintLevel, kecScale, desaScale, kecCounts, desaCounts };
+  }, [paintLevel, kecScale, desaScale, kecCounts, desaCounts]);
+
+  // Pill ringkas (hanya angka) bila level dipaksa lebih halus daripada yang nyaman untuk zoom saat ini.
+  const compactPills = isCompactPills(activeGroupLevel, currentZoom);
+
+  // 1. Inisialisasi peta di zoom 12 (skala 3 km = tingkat Kota/Kab)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -447,7 +363,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     L.control.scale({ imperial: false }).addTo(map);
 
     boundaryLayerRef.current = L.layerGroup().addTo(map);
-    desaLayerGroupRef.current = L.layerGroup();
+    desaLayerGroupRef.current = L.layerGroup(); // Belum ditambahkan sampai zoom >= 14 (500 m)
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     setCurrentZoom(map.getZoom());
@@ -459,25 +375,33 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       prevZoomRef.current = nextZoom;
       setCurrentZoom(nextZoom);
 
+      // Abaikan jika zoom berubah karena flyTo / fitBounds otomatis
       if (Date.now() < programmaticUntilRef.current) {
         programmaticUntilRef.current = 0;
         return;
       }
 
-      // Zoom-out ringan TIDAK menghapus filter aktif agar user bebas memperluas tampilan
-      // satu kecamatan/desa. Filter wilayah hanya lepas otomatis jika zoom-out sangat jauh (<= 10).
-      if (
-        nextZoom < prevZoom &&
-        nextZoom <= RESET_REGION_ZOOM &&
-        onZoomOutClearFilterRef.current
-      ) {
-        if (
-          activeKabRef.current ||
-          activeKecRef.current ||
-          activeDesaRef.current
-        ) {
-          skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
-          onZoomOutClearFilterRef.current('kabupaten');
+      // Hapus filter wilayah bertingkat & aktifkan skipAutoFit HANYA jika ada filter wilayah yang aktif
+      if (nextZoom < prevZoom && onZoomOutClearFilterRef.current) {
+        const hasKab = Boolean(activeKabRef.current);
+        const hasKec = Boolean(activeKecRef.current);
+        const hasDesa = Boolean(activeDesaRef.current);
+
+        if (nextZoom <= INITIAL_CITY_ZOOM) {
+          if (hasKab || hasKec || hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('kabupaten');
+          }
+        } else if (nextZoom <= KECAMATAN_ZOOM) {
+          if (hasKec || hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('kecamatan');
+          }
+        } else if (nextZoom <= DESA_ZOOM) {
+          if (hasDesa) {
+            skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
+            onZoomOutClearFilterRef.current('desa');
+          }
         }
       }
     };
@@ -552,14 +476,19 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
         } as GeoJSON.GeoJsonObject,
         {
           style: (feature) => {
-            const kec = String(feature?.properties?.kecamatan || '').toLowerCase();
-            return (
-              kecStyleMapRef.current[kec] ||
-              getPolygonHeatStyle(0, false, themeRef.current, 'kecamatan')
-            );
+            const kec = feature?.properties?.kecamatan || '';
+            const isSelected =
+              activeKecRef.current.toLowerCase() === kec.toLowerCase();
+            return {
+              className: BOUNDARY_CLASS,
+              color: boundaryColors(themeRef.current).kec,
+              weight: isSelected ? 2.5 : 1.5,
+              dashArray: '5, 5',
+              ...kecFill(paintRef.current, kec, isSelected),
+            };
           },
           onEachFeature: (feature, polyLayer) => {
-            const kec = String(feature?.properties?.kecamatan || '');
+            const kec = feature?.properties?.kecamatan || '';
             polyLayer.bindTooltip(`<strong>Kec. ${escapeHtml(kec)}</strong>`, {
               sticky: true,
               direction: 'top',
@@ -568,20 +497,18 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
             polyLayer.on({
               mouseover: (e) => {
                 const target = e.target as L.Path;
-                const baseStyle =
-                  kecStyleMapRef.current[kec.toLowerCase()] ||
-                  getPolygonHeatStyle(0, false, themeRef.current, 'kecamatan');
-                target.setStyle({
-                  fillOpacity: Math.min((baseStyle.fillOpacity ?? 0.1) + 0.14, 0.72),
-                  weight: 2.8,
-                });
+                const isSelHover = activeKecRef.current.toLowerCase() === kec.toLowerCase();
+                const baseKec = kecFill(paintRef.current, kec, isSelHover).fillOpacity;
+                target.setStyle({ fillOpacity: Math.min(0.85, baseKec + 0.13), weight: 2.5 });
               },
               mouseout: (e) => {
                 const target = e.target as L.Path;
-                const baseStyle =
-                  kecStyleMapRef.current[kec.toLowerCase()] ||
-                  getPolygonHeatStyle(0, false, themeRef.current, 'kecamatan');
-                target.setStyle(baseStyle);
+                const isSel =
+                  activeKecRef.current.toLowerCase() === kec.toLowerCase();
+                target.setStyle({
+                  ...kecFill(paintRef.current, kec, isSel),
+                  weight: isSel ? 2.5 : 1.5,
+                });
               },
               click: (e) => {
                 L.DomEvent.stopPropagation(e);
@@ -599,6 +526,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       ).addTo(layerGroup);
     }
 
+    // Layer batas Desa/Kelurahan (hanya ditampilkan saat zoom >= 14 / skala <= 500m)
     if (desaFeatures.length > 0) {
       desaGeoJsonRef.current = L.geoJSON(
         {
@@ -607,16 +535,21 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
         } as GeoJSON.GeoJsonObject,
         {
           style: (feature) => {
-            const desaName = String(feature?.properties?.name || '').toLowerCase();
-            return (
-              desaStyleMapRef.current[desaName] ||
-              getPolygonHeatStyle(0, false, themeRef.current, 'desa')
-            );
+            const desaName = feature?.properties?.name || '';
+            const isSelected =
+              activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
+            return {
+              className: BOUNDARY_CLASS,
+              color: boundaryColors(themeRef.current).desa,
+              weight: isSelected ? 2.5 : 1.4,
+              dashArray: '3, 4',
+              ...desaFill(paintRef.current, desaName, isSelected),
+            };
           },
           onEachFeature: (feature, polyLayer) => {
-            const desaName = String(feature?.properties?.name || '');
-            const kecName = String(feature?.properties?.kecamatan || '');
-            const kabName = String(feature?.properties?.kabupaten || '');
+            const desaName = feature?.properties?.name || '';
+            const kecName = feature?.properties?.kecamatan || '';
+            const kabName = feature?.properties?.kabupaten || '';
 
             polyLayer.bindTooltip(`<strong>Kel/Desa ${escapeHtml(desaName)}</strong>`, {
               sticky: true,
@@ -626,20 +559,18 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
             polyLayer.on({
               mouseover: (e) => {
                 const target = e.target as L.Path;
-                const baseStyle =
-                  desaStyleMapRef.current[desaName.toLowerCase()] ||
-                  getPolygonHeatStyle(0, false, themeRef.current, 'desa');
-                target.setStyle({
-                  fillOpacity: Math.min((baseStyle.fillOpacity ?? 0.12) + 0.16, 0.75),
-                  weight: 2.6,
-                });
+                const isSelHover = activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
+                const baseDesa = desaFill(paintRef.current, desaName, isSelHover).fillOpacity;
+                target.setStyle({ fillOpacity: Math.min(0.85, baseDesa + 0.16), weight: 2.4 });
               },
               mouseout: (e) => {
                 const target = e.target as L.Path;
-                const baseStyle =
-                  desaStyleMapRef.current[desaName.toLowerCase()] ||
-                  getPolygonHeatStyle(0, false, themeRef.current, 'desa');
-                target.setStyle(baseStyle);
+                const isSel =
+                  activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
+                target.setStyle({
+                  ...desaFill(paintRef.current, desaName, isSel),
+                  weight: isSel ? 2.5 : 1.4,
+                });
               },
               click: (e) => {
                 L.DomEvent.stopPropagation(e);
@@ -669,7 +600,8 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
         {
           interactive: false,
           style: {
-            color: themeRef.current === 'dark' ? '#f87171' : '#dc2626',
+            className: BOUNDARY_CLASS,
+            color: boundaryColors(themeRef.current).city,
             weight: 2.5,
             dashArray: '9, 6',
             fill: false,
@@ -679,7 +611,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     }
   }, [boundaryData]);
 
-  // 4. Tampilkan / sembunyikan layer batas Desa/Kelurahan
+  // 4. Tampilkan / sembunyikan layer batas Desa/Kelurahan berdasarkan zoom (<= 500 m = zoom >= 14)
   useEffect(() => {
     const map = mapRef.current;
     const desaGroup = desaLayerGroupRef.current;
@@ -694,25 +626,28 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     }
   }, [showDesaBoundaries, boundaryData]);
 
-  // 5. Update choropleth gradasi warna & tooltip Kecamatan + Kel/Desa
+  // 5. Update style & angka tooltip Kecamatan & Desa secara ringan
   useEffect(() => {
-    const nextKecStyles: Record<string, L.PathOptions> = {};
-    const nextDesaStyles: Record<string, L.PathOptions> = {};
-
     if (kecGeoJsonRef.current) {
+      kecGeoJsonRef.current.setStyle((feature) => {
+        const kec = feature?.properties?.kecamatan || '';
+        const isSelected =
+          activeKecamatan.toLowerCase() === kec.toLowerCase();
+        return {
+          className: BOUNDARY_CLASS,
+          color: boundaryColors(theme).kec,
+          weight: isSelected ? 2.5 : 1.5,
+          dashArray: '5, 5',
+          ...kecFill(paintRef.current, kec, isSelected),
+        };
+      });
+
       kecGeoJsonRef.current.eachLayer((subLayer) => {
         const feat = (subLayer as L.Layer & { feature?: GeoJSON.Feature })
           .feature;
         const kec = String(feat?.properties?.kecamatan || '');
         if (!kec) return;
-        const key = kec.toLowerCase();
-        const count = kecCounts[key] || 0;
-        const isSelected = activeKecamatan.toLowerCase() === key;
-        const tier = getHeatTier(count, maxKecCount);
-        const style = getPolygonHeatStyle(tier, isSelected, theme, 'kecamatan');
-        nextKecStyles[key] = style;
-
-        (subLayer as L.Path).setStyle(style);
+        const count = kecCounts[kec.toLowerCase()] || 0;
         subLayer.setTooltipContent(
           `<strong>Kec. ${escapeHtml(kec)}</strong><br/>${count} kejadian (klik untuk filter)`
         );
@@ -720,20 +655,26 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     }
 
     if (desaGeoJsonRef.current) {
+      desaGeoJsonRef.current.setStyle((feature) => {
+        const desaName = feature?.properties?.name || '';
+        const isSelected =
+          activeDesa.toLowerCase() === desaName.toLowerCase();
+        return {
+          className: BOUNDARY_CLASS,
+          color: boundaryColors(theme).desa,
+          weight: isSelected ? 2.5 : 1.4,
+          dashArray: '3, 4',
+          ...desaFill(paintRef.current, desaName, isSelected),
+        };
+      });
+
       desaGeoJsonRef.current.eachLayer((subLayer) => {
         const feat = (subLayer as L.Layer & { feature?: GeoJSON.Feature })
           .feature;
         const desaName = String(feat?.properties?.name || '');
         const kecName = String(feat?.properties?.kecamatan || '');
         if (!desaName) return;
-        const key = desaName.toLowerCase();
-        const count = desaCounts[key] || 0;
-        const isSelected = activeDesa.toLowerCase() === key;
-        const tier = getHeatTier(count, maxDesaCount);
-        const style = getPolygonHeatStyle(tier, isSelected, theme, 'desa');
-        nextDesaStyles[key] = style;
-
-        (subLayer as L.Path).setStyle(style);
+        const count = desaCounts[desaName.toLowerCase()] || 0;
         const subKec = kecName ? ` • Kec. ${escapeHtml(kecName)}` : '';
         subLayer.setTooltipContent(
           `<strong>Kel/Desa ${escapeHtml(desaName)}</strong>${subKec}<br/>${count} kejadian (klik untuk filter)`
@@ -741,27 +682,16 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       });
     }
 
-    kecStyleMapRef.current = nextKecStyles;
-    desaStyleMapRef.current = nextDesaStyles;
-
     if (cityGeoJsonRef.current) {
       cityGeoJsonRef.current.setStyle({
-        color: theme === 'dark' ? '#f87171' : '#dc2626',
+        className: BOUNDARY_CLASS,
+        color: boundaryColors(theme).city,
         weight: 2.5,
         dashArray: '9, 6',
         fill: false,
       });
     }
-  }, [
-    theme,
-    activeKecamatan,
-    activeDesa,
-    kecCounts,
-    maxKecCount,
-    desaCounts,
-    maxDesaCount,
-    boundaryData,
-  ]);
+  }, [theme, activeKecamatan, activeDesa, kecCounts, desaCounts, paintLevel, kecScale, desaScale, boundaryData]);
 
   // 6. Fit bounds HANYA ketika filter berubah dari dropdown kiri
   useEffect(() => {
@@ -792,7 +722,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     }
   }, [mappableIncidents]);
 
-  // 7. Render kelompok wilayah (dengan gradasi warna terbanyak -> tersedikit) ATAU pin individu
+  // 7. Render kelompok wilayah sesuai level zoom ATAU pin individu
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
@@ -806,21 +736,31 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
         mappableIncidents,
         activeGroupLevel
       );
-      const maxClusterCount = clusters[0]?.items.length || 0;
+
+      // Warna pill = kelas jumlah di level yang sama dengan poligon (satu skala, satu warna per wilayah).
+      const pillScale =
+        colorByCount && activeGroupLevel === 'kecamatan'
+          ? kecScale
+          : colorByCount && activeGroupLevel === 'desa'
+            ? desaScale
+            : null;
 
       clusters.forEach((cluster) => {
         const count = cluster.items.length;
-        const tier = getHeatTier(count, maxClusterCount);
         const containsSelected = cluster.items.some(
           (it) => it.id === selectedId
         );
+        const pillVars =
+          pillScale && pillScale.classOf(count) >= 0
+            ? `--pill-bg:${pillScale.colorFor(count)};--pill-fg:${pillScale.textColorFor(count)};`
+            : '';
 
         const icon = L.divIcon({
           html: `
             <div class="region-cluster-pill ${
               containsSelected ? 'region-cluster-pill--selected' : ''
-            }">
-              <span class="region-cluster-count region-cluster-count--t${tier}">${count}</span>
+            } ${compactPills ? 'region-cluster-pill--compact' : ''}" style="${pillVars}">
+              <span class="region-cluster-count">${count}</span>
               <span class="region-cluster-name">${escapeHtml(cluster.label)}</span>
             </div>
           `,
@@ -859,6 +799,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
             cluster.items.map((it) => [it.lat, it.lng] as [number, number])
           );
 
+          // Klik tingkat Kota/Kab -> otomatis isi filter Kota/Kab + zoom ke Kecamatan
           if (activeGroupLevel === 'kabupaten') {
             if (
               cluster.label !== 'Wilayah Lainnya' &&
@@ -874,11 +815,14 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
             return;
           }
 
+          // Klik tingkat Kecamatan -> otomatis isi filter Kecamatan + zoom ke Kel/Desa (500 m)
           if (activeGroupLevel === 'kecamatan') {
             if (cluster.label !== 'Kec. Tidak Tercatat') {
               skipAutoFitUntilRef.current = Date.now() + SKIP_AUTOFIT_WINDOW_MS;
               onSelectKecamatanRef.current(cluster.label);
             }
+            // Level menempel: zoom out dari sini tetap menampilkan Kel/Desa (bukan balik ke Kecamatan).
+            setGroupMode('desa');
             programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
             map.flyTo(groupBounds.getCenter(), DESA_ZOOM, {
               duration: 0.55,
@@ -886,6 +830,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
             return;
           }
 
+          // Klik tingkat Kel/Desa -> otomatis isi filter Kel/Desa + zoom ke titik individual
           if (
             cluster.label !== 'Kel/Desa Tidak Tercatat' &&
             onSelectDesaRef.current
@@ -923,16 +868,14 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       return;
     }
 
-    // Mode pin individu (sebar pin jika koordinatnya identik agar tidak ketumpuk)
+    // Mode pin individu
     const radii = getMarkerRadii();
     const ring = getSelectedRing(theme);
-    const spreadCoords = getSpreadLatLng(mappableIncidents);
     mappableIncidents.forEach((item) => {
       const isSel = selectedId === item.id;
-      const [pinLat, pinLng] = spreadCoords.get(item.id) || [item.lat, item.lng];
-      const marker = L.circleMarker([pinLat, pinLng], {
+      const marker = L.circleMarker([item.lat, item.lng], {
         radius: isSel ? radii.selected : radii.base,
-        fillColor: isSel ? '#dc2626' : '#ef4444',
+        fillColor: isSel ? PIN_SELECTED_COLOR : PIN_COLOR,
         color: isSel ? ring : '#ffffff',
         weight: isSel ? 3 : 2,
         opacity: 1,
@@ -954,9 +897,9 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       if (isSel) marker.bringToFront();
       markersMapRef.current[item.id] = marker;
     });
-  }, [mappableIncidents, activeGroupLevel, selectedId, theme]);
+  }, [mappableIncidents, activeGroupLevel, selectedId, theme, colorByCount, kecScale, desaScale, compactPills]);
 
-// 8. Pastikan pin terpilih terlihat jelas
+  // 8. Pastikan pin terpilih terlihat jelas (tidak ketutup drawer kanan / bottom sheet)
   useEffect(() => {
     const radii = getMarkerRadii();
     const ring = getSelectedRing(themeRef.current);
@@ -964,7 +907,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       const isSelected = selectedIncident?.id === id;
       marker.setStyle({
         radius: isSelected ? radii.selected : radii.base,
-        fillColor: isSelected ? '#dc2626' : '#ef4444',
+        fillColor: isSelected ? PIN_SELECTED_COLOR : PIN_COLOR,
         color: isSelected ? ring : '#ffffff',
         weight: isSelected ? 3 : 2,
         fillOpacity: isSelected ? 1 : 0.92,
@@ -984,7 +927,8 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     }
 
     const targetLatLng = L.latLng(selectedIncident.lat, selectedIncident.lng);
-    const isHiddenInsideCluster = activeGroupLevel !== 'point';
+    const isHiddenInsideCluster =
+      clusterEnabled && map.getZoom() < POINT_MIN_ZOOM;
 
     const point = map.latLngToContainerPoint(targetLatLng);
     const size = map.getSize();
@@ -1013,7 +957,7 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
         }
       );
     }
-  }, [selectedIncident, activeGroupLevel]);
+  }, [selectedIncident, clusterEnabled]);
 
   // 9. Zoom-in tajam level 16 saat klik kartu spesifik
   useEffect(() => {
@@ -1038,11 +982,12 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
     map.flyTo(safeCenter, targetZoom, { duration: 0.65 });
   }, [focusRequest]);
 
-  // 10. Saat Reset Filter diklik -> kembalikan kamera ke awal
+  // 10. Saat Reset Filter diklik -> kembalikan kamera ke pusat Cirebon zoom 12 (skala 3 km)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !resetViewNonce) return;
 
+    setGroupMode('auto');
     programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
     map.flyTo(
       [
@@ -1053,93 +998,139 @@ const autoTriggerKey = `${resetViewNonce}:${focusRequest?.nonce ?? 0}:${selected
       { duration: 0.6 }
     );
   }, [resetViewNonce]);
-  
-  const activeRegionLabel = activeDesa
-    ? `Kel/Desa ${activeDesa}`
-    : activeKecamatan
-      ? `Kec. ${activeKecamatan}`
-      : activeKabupaten;
 
-  const handleClearActiveRegion = () => {
-    if (activeDesa && onSelectDesa) {
-      onSelectDesa('');
-      return;
-    }
-    if (activeKecamatan) {
-      onSelectKecamatan('');
-      return;
-    }
-    if (activeKabupaten && onSelectKabupaten) {
-      onSelectKabupaten('');
+  const levelLabelFor = (lvl: AdminGroupLevel) => {
+    switch (lvl) {
+      case 'kabupaten':
+        return t.levelKab;
+      case 'kecamatan':
+        return t.levelKec;
+      case 'desa':
+        return t.levelDesa;
+      case 'point':
+        return t.levelPoint;
     }
   };
+
+  const levelTriggerText =
+    groupMode === 'auto'
+      ? `${levelLabelFor(activeGroupLevel)} (${t.autoTag})`
+      : levelLabelFor(groupMode);
+
+  const menuOptions: { id: GroupMode; label: string; hint?: string }[] = [
+    { id: 'auto', label: t.levelAuto, hint: t.levelAutoHint },
+    { id: 'kecamatan', label: t.levelKec },
+    { id: 'desa', label: t.levelDesa },
+    { id: 'point', label: t.levelPoint },
+  ];
 
   return (
     <>
       <div ref={containerRef} className="map-canvas" />
 
       <div className="map-top-controls">
-        <div
-          className="map-mode-bar"
-          role="group"
-          aria-label="Mode pengelompokan peta"
-        >
-          {MODE_OPTIONS.map((opt) => {
-            const isActive = groupMode === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className={`map-mode-btn ${isActive ? 'map-mode-btn--active' : ''}`}
-                aria-pressed={isActive}
-                onClick={() => setGroupMode(opt.id)}
-                title={
-                  opt.id === 'auto'
-                    ? 'Otomatis mengikuti zoom & filter wilayah aktif'
-                    : `Kunci tampilan ke level ${opt.label}`
-                }
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {activeRegionLabel && (
+        <div className="level-dropdown-wrap" ref={levelMenuRef}>
           <button
             type="button"
-            className="map-region-badge"
-            onClick={handleClearActiveRegion}
-            title="Hapus filter wilayah ini"
+            className="level-trigger"
+            aria-haspopup="menu"
+            aria-expanded={levelMenuOpen}
+            aria-label={t.levelMenuAria}
+            onClick={() => setLevelMenuOpen((open) => !open)}
           >
-            <span>📍 {activeRegionLabel}</span>
-            <span aria-hidden="true">✕</span>
+            <span>{levelTriggerText}</span>
+            <span aria-hidden="true">▾</span>
           </button>
-        )}
+
+          {levelMenuOpen && (
+            <div className="level-menu" role="menu" aria-label={t.levelMenuAria}>
+              {menuOptions.map((opt) => {
+                const selected = groupMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    className={`level-opt ${selected ? 'level-opt--selected' : ''}`}
+                    onClick={() => {
+                      setGroupMode(opt.id);
+                      setLevelMenuOpen(false);
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    {opt.hint && <small>{opt.hint}</small>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`color-toggle-btn ${colorByCount ? 'is-on' : ''}`}
+          aria-pressed={colorByCount}
+          aria-label={t.colorToggleAria}
+          onClick={() => setColorByCount((prev) => !prev)}
+        >
+          <span>{t.colorToggle}</span>
+          <span className="dot-switch" aria-hidden="true" />
+        </button>
       </div>
 
       <div className="map-legend" aria-hidden="true">
         <span className="map-legend-item">
-          <span className="map-heat-swatch map-heat-swatch--t0" /> Nihil
+          <span className="map-dot" style={{ backgroundColor: PIN_COLOR }} /> {t.legendPin}
         </span>
         <span className="map-legend-item">
-          <span className="map-heat-swatch map-heat-swatch--t1" /> Sedikit
+          <span
+            className="map-dot map-dot--selected"
+            style={{ backgroundColor: PIN_SELECTED_COLOR }}
+          />{' '}
+          {t.legendSelected}
         </span>
         <span className="map-legend-item">
-          <span className="map-heat-swatch map-heat-swatch--t2" /> Sedang
+          <span
+            className="map-dash-line"
+            style={{ borderTop: `2px dashed ${boundaryColors(theme).city}` }}
+          />{' '}
+          {t.legendCity}
         </span>
         <span className="map-legend-item">
-          <span className="map-heat-swatch map-heat-swatch--t3" /> Banyak
+          <span
+            className="map-dash-line"
+            style={{ borderTop: `2px dashed ${boundaryColors(theme).kec}` }}
+          />{' '}
+          {t.legendKec}
         </span>
-        <span className="map-legend-item">
-          <span className="map-heat-swatch map-heat-swatch--t4" /> Terbanyak
-        </span>
-        <span className="map-legend-item">
-          <span className="map-dot map-dot--red" /> Titik
-        </span>
-        <span className="map-legend-item">
-          <span className="map-dot map-dot--selected" /> Terpilih
-        </span>
+        {showDesaBoundaries && (
+          <span className="map-legend-item">
+            <span
+              className="map-dash-line"
+              style={{ borderTop: `2px dashed ${boundaryColors(theme).desa}` }}
+            />{' '}
+            {t.legendDesa}
+          </span>
+        )}
+        {paintLevel && activeScale && activeScale.classes.length > 0 && (
+          <span className="map-legend-item map-legend-scale">
+            <span className="map-legend-title">
+              {lang === 'en'
+                ? `Incidents per ${paintLevel === 'desa' ? 'village' : 'district'}`
+                : `Jumlah kejadian per ${paintLevel === 'desa' ? 'kel/desa' : 'kecamatan'}`}
+            </span>
+            {activeScale.classes.map((k) => (
+              <span key={k.label} className="map-legend-chip">
+                <span className="map-swatch" style={{ backgroundColor: k.color }} />
+                {k.label}
+              </span>
+            ))}
+            <span className="map-legend-chip">
+              <span className="map-swatch" style={{ backgroundColor: ZERO_FILL }} />0
+            </span>
+          </span>
+        )}
       </div>
     </>
   );

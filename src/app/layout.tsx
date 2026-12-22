@@ -27,6 +27,11 @@ const THEME_INIT_SCRIPT = `(function(){var d=document.documentElement,t=null;try
   DASHBOARD_CONFIG.defaultTheme
 )}}d.setAttribute('data-theme',t)})();`;
 
+/**
+ * Dijalankan sebelum render pertama agar pilihan bahasa (ID/EN) tidak berkedip.
+ */
+const LANG_INIT_SCRIPT = `(function(){var l=null;try{l=localStorage.getItem('damkar-lang')}catch(e){}if(l==='en'||l==='id'){document.documentElement.setAttribute('lang',l)}})();`;
+
 export default function RootLayout({
   children,
 }: {
@@ -36,6 +41,7 @@ export default function RootLayout({
     <html lang="id" data-theme="light" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
       </head>
       <body>{children}</body>
     </html>

@@ -3,18 +3,22 @@
 import React, { useEffect, useRef } from 'react';
 import { IncidentItem } from '@/lib/types';
 import { formatShortRupiah } from '@/lib/incidentUtils';
+import { getUiText, type AppLang } from '@/lib/i18n';
 
 interface IncidentListProps {
   incidents: IncidentItem[];
   selectedId: string | null;
   onSelect: (item: IncidentItem) => void;
+  lang?: AppLang;
 }
 
 export default function IncidentList({
   incidents,
   selectedId,
   onSelect,
+  lang = 'id',
 }: IncidentListProps) {
+  const t = getUiText(lang);
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -36,19 +40,19 @@ export default function IncidentList({
     return (
       <div className="incident-list">
         <div className="incident-empty">
-          Tidak ada data kejadian yang cocok dengan filter saat ini.
+          {t.emptyList}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="incident-list" aria-label="Daftar Kejadian Kebakaran">
+    <div className="incident-list" aria-label={t.listAria}>
       {incidents.map((item) => {
         const isSelected = item.id === selectedId;
         const lossLabel = item.hasKerugian
           ? formatShortRupiah(item.kerugianNominal)
-          : item.kerugianText?.trim() || 'Nihil';
+          : item.kerugianText?.trim() || t.none;
 
         return (
           <button
@@ -74,9 +78,9 @@ export default function IncidentList({
             </div>
 
             <div className="incident-meta-row">
-              <span className="incident-loss">Kerugian: {lossLabel}</span>
+              <span className="incident-loss">{t.lossLabel} {lossLabel}</span>
               {!item.isInServiceArea && (
-                <span className="incident-no-pin">Tanpa pin peta</span>
+                <span className="incident-no-pin">{t.noPin}</span>
               )}
             </div>
           </button>

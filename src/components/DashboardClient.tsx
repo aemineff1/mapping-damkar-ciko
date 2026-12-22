@@ -1,15 +1,6 @@
 'use client';
 
-import React, {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  useTransition,
-} from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DASHBOARD_CONFIG } from '@/lib/config';
@@ -19,8 +10,10 @@ import IncidentFilters from './IncidentFilters';
 import IncidentList from './IncidentList';
 import IncidentDetailCard from './IncidentDetailCard';
 import StatsSummary from './StatsSummary';
+import { causeFootnote, splitCauses } from '@/lib/incidentStats';
 import { useDialogA11y } from '@/lib/useDialogA11y';
 import { useIncidentRankings } from '@/lib/useIncidentRankings';
+import { getUiText, LANG_STORAGE_KEY, type AppLang } from '@/lib/i18n';
 
 const IncidentMap = dynamic(() => import('./IncidentMap'), {
   ssr: false,
@@ -29,6 +22,8 @@ const IncidentMap = dynamic(() => import('./IncidentMap'), {
 
 interface DashboardClientProps {
   initialIncidents: IncidentItem[];
+  /** Laporan ganda yang disembunyikan dari statistik (transparansi). */
+  duplicatesHidden?: number;
   fetchError: string | null;
 }
 
@@ -53,25 +48,6 @@ const EMPTY_FILTERS: IncidentFilterState = {
   object: '',
   lossMode: 'all',
 };
-
-function subscribeTheme(onStoreChange: () => void) {
-  const observer = new MutationObserver(onStoreChange);
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-theme'],
-  });
-  return () => observer.disconnect();
-}
-
-function getThemeSnapshot(): 'dark' | 'light' {
-  return document.documentElement.getAttribute('data-theme') === 'dark'
-    ? 'dark'
-    : 'light';
-}
-
-function getThemeServerSnapshot(): 'dark' | 'light' {
-  return DASHBOARD_CONFIG.defaultTheme;
-}
 
 const iconProps = {
   viewBox: '0 0 24 24',
@@ -115,17 +91,71 @@ function IconList() {
   );
 }
 
+function subscribeTheme(onStoreChange: () => void) {
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  });
+  return () => observer.disconnect();
+}
+
+function getThemeSnapshot(): 'dark' | 'light' {
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+function getServerThemeSnapshot(): 'dark' | 'light' {
+  return DASHBOARD_CONFIG.defaultTheme;
+}
+
+function subscribeLang(onStoreChange: () => void) {
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['lang'],
+  });
+  return () => observer.disconnect();
+}
+
+function getLangSnapshot(): AppLang {
+  return document.documentElement.getAttribute('lang') === 'en' ? 'en' : 'id';
+}
+
+function getServerLangSnapshot(): AppLang {
+  return 'id';
+}
+
+function subscribeNoop() {
+  return () => {};
+}
+
+function getEmbedSnapshot(): boolean {
+  return new URLSearchParams(window.location.search).get('embed') === '1';
+}
+
+function getServerEmbedSnapshot(): boolean {
+  return false;
+}
+
+function getOriginSnapshot(): string {
+  return window.location.origin + window.location.pathname;
+}
+
+function getServerOriginSnapshot(): string {
+  return 'https://mapping-damkar-cirebon.vercel.app/';
+}
+
 export default function DashboardClient({
   initialIncidents,
+  duplicatesHidden = 0,
   fetchError,
 }: DashboardClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const theme = useSyncExternalStore(
-    subscribeTheme,
-    getThemeSnapshot,
-    getThemeServerSnapshot
-  );
+  // Tema awal sudah diterapkan oleh skrip di layout.tsx (sebelum render).
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
+  const lang = useSyncExternalStore(subscribeLang, getLangSnapshot, getServerLangSnapshot);
+  const t = getUiText(lang);
   const [selectedIncident, setSelectedIncident] = useState<IncidentItem | null>(null);
   const [focusRequest, setFocusRequest] = useState<{
     incident: IncidentItem;
@@ -133,8 +163,24 @@ export default function DashboardClient({
   } | null>(null);
   const [resetViewNonce, setResetViewNonce] = useState(0);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [embedCopied, setEmbedCopied] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('peta');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+
+  const isEmbed = useSyncExternalStore(subscribeNoop, getEmbedSnapshot, getServerEmbedSnapshot);
+  const pageUrl = useSyncExternalStore(subscribeNoop, getOriginSnapshot, getServerOriginSnapshot);
+  const embedUrl = `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}embed=1`;
+  const embedSnippet = `<iframe src="${embedUrl}" width="100%" height="640" style="border:0;border-radius:12px" loading="lazy" title="Peta Kejadian Kebakaran Kota Cirebon"></iframe>`;
+
+  const handleCopyEmbed = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(embedSnippet);
+      setEmbedCopied(true);
+      window.setTimeout(() => setEmbedCopied(false), 2000);
+    } catch {
+      setEmbedCopied(false);
+    }
+  }, [embedSnippet]);
 
   const [filters, setFilters] = useState<IncidentFilterState>(EMPTY_FILTERS);
 
@@ -142,6 +188,7 @@ export default function DashboardClient({
   const aboutTitleId = useId();
   useDialogA11y(aboutOpen, () => setAboutOpen(false), aboutRef);
 
+  // Escape & focus-trap filter sheet ditangani di IncidentFilters (useDialogA11y).
   useEffect(() => {
     if (!filterSheetOpen) return;
     const handleResize = () => {
@@ -156,12 +203,27 @@ export default function DashboardClient({
     try {
       localStorage.setItem('damkar-theme', next);
     } catch {
-      /* penyimpanan diblokir: tema tetap berlaku untuk sesi ini */
+      /* penyimpanan diblokir (mis. mode privat): tema tetap berlaku untuk sesi ini */
     }
     document.documentElement.setAttribute('data-theme', next);
   };
 
-  const handleRefresh = () => {
+  const toggleLang = () => {
+    const next: AppLang = lang === 'id' ? 'en' : 'id';
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      /* abaikan bila penyimpanan diblokir */
+    }
+    document.documentElement.setAttribute('lang', next);
+  };
+
+  const handleRefresh = async () => {
+    try {
+      await fetch('/api/revalidate', { method: 'POST', cache: 'no-store' });
+    } catch {
+      /* tetap lanjut refresh bila endpoint revalidate sedang tidak terjangkau */
+    }
     startTransition(() => {
       router.refresh();
     });
@@ -223,28 +285,43 @@ export default function DashboardClient({
     });
   };
 
+  // Zoom out melepas filter wilayah (perilaku lama), tetapi kini diberi tahu + bisa diurungkan.
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
+  const [releaseToast, setReleaseToast] = useState<{ message: string; restore: IncidentFilterState } | null>(null);
+
+  useEffect(() => {
+    if (!releaseToast) return;
+    const t = setTimeout(() => setReleaseToast(null), 8000);
+    return () => clearTimeout(t);
+  }, [releaseToast]);
+
   const handleZoomOutClearFilter = useCallback(
     (level: 'desa' | 'kecamatan' | 'kabupaten') => {
-      setFilters((prev) => {
-        if (level === 'desa') {
-          if (!prev.desa) return prev;
-          return { ...prev, desa: '' };
-        }
-        if (level === 'kecamatan') {
-          if (!prev.kecamatan && !prev.desa) return prev;
-          return { ...prev, kecamatan: '', desa: '' };
-        }
-        if (!prev.kabupaten && !prev.kecamatan && !prev.desa) return prev;
-        return {
-          ...prev,
-          province: '',
-          kabupaten: '',
-          kecamatan: '',
-          desa: '',
-        };
-      });
+      const prev = filtersRef.current;
+      let next: IncidentFilterState = prev;
+      let message = '';
+
+      if (level === 'desa') {
+        if (!prev.desa) return;
+        next = { ...prev, desa: '' };
+        message = `Filter Kel/Desa ${prev.desa} dilepas`;
+      } else if (level === 'kecamatan') {
+        if (!prev.kecamatan && !prev.desa) return;
+        next = { ...prev, kecamatan: '', desa: '' };
+        message = prev.kecamatan ? `Filter Kec. ${prev.kecamatan} dilepas` : `Filter Kel/Desa ${prev.desa} dilepas`;
+      } else {
+        if (!prev.kabupaten && !prev.kecamatan && !prev.desa) return;
+        next = { ...prev, province: '', kabupaten: '', kecamatan: '', desa: '' };
+        message = `Filter wilayah ${prev.kabupaten || prev.kecamatan || prev.desa} dilepas`;
+      }
+
+      setFilters(next);
+      setReleaseToast({ message, restore: prev });
     },
-    []
+    [setFilters, setReleaseToast]
   );
 
   const handleZoomToIncident = useCallback((item: IncidentItem) => {
@@ -257,19 +334,22 @@ export default function DashboardClient({
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setMobileTab('peta');
     }
-  }, []);
+  }, [setSelectedIncident, setFocusRequest, setMobileTab]);
 
   const filtered = useMemo(
     () => filterIncidents(initialIncidents, filters),
     [initialIncidents, filters]
   );
 
+  // Peringkat dihitung sekali dan dipakai bersama KPI (IncidentFilters) & ringkasan Top 3 ini.
   const rankings = useIncidentRankings(initialIncidents, filtered, filters);
 
   const topSummary = useMemo(() => {
     const topKec = rankings.kecRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
     const topDesa = rankings.desaRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
-    const topCauses = rankings.causeRanking.slice(0, 3).map((r) => [r.name, r.count] as const);
+    // Penyebab dominan = yang diketahui; "Belum Diketahui"/"Lainnya" jadi catatan persentase terpisah.
+    const causeSplit = splitCauses(rankings.causeRanking, filtered.length);
+    const topCauses = causeSplit.known.slice(0, 3).map((r) => [r.name, r.count] as const);
 
     return {
       topKec,
@@ -278,13 +358,15 @@ export default function DashboardClient({
       maxDesa: topDesa[0]?.[1] || 1,
       topCauses,
       maxCause: topCauses[0]?.[1] || 1,
+      causeFootnote: causeFootnote(causeSplit),
     };
-  }, [rankings]);
+  }, [rankings, filtered.length]);
 
   const hasTopSummary =
     topSummary.topKec.length > 0 ||
     topSummary.topDesa.length > 0 ||
-    topSummary.topCauses.length > 0;
+    topSummary.topCauses.length > 0 ||
+    topSummary.causeFootnote !== '';
 
   const statsHeader = useMemo(() => {
     const inArea = initialIncidents.filter((i) => i.isInServiceArea).length;
@@ -333,13 +415,13 @@ export default function DashboardClient({
   };
 
   const tabs: { id: MobileTab; label: string; icon: React.ReactNode; count?: number }[] = [
-    { id: 'peta', label: 'Peta', icon: <IconMap /> },
-    { id: 'statistik', label: 'Statistik', icon: <IconStats /> },
-    { id: 'daftar', label: 'Daftar', icon: <IconList />, count: filtered.length },
+    { id: 'peta', label: t.tabMap, icon: <IconMap /> },
+    { id: 'statistik', label: t.tabStats, icon: <IconStats /> },
+    { id: 'daftar', label: t.tabList, icon: <IconList />, count: filtered.length },
   ];
 
   return (
-    <div className="app-shell">
+    <div className={isEmbed ? 'app-shell app-shell--embed' : 'app-shell'}>
       <header className="topbar">
         <div className="topbar-brand">
           <div className="topbar-logo" aria-hidden="true">
@@ -347,8 +429,8 @@ export default function DashboardClient({
           </div>
           <div>
             <h1 className="topbar-title">
-              <span className="topbar-title-full">{DASHBOARD_CONFIG.title}</span>
-              <span className="topbar-title-short">{DASHBOARD_CONFIG.shortTitle}</span>
+              <span className="topbar-title-full">{t.titleFull}</span>
+              <span className="topbar-title-short">{t.titleShort}</span>
             </h1>
             <p className="topbar-subtitle">{metaText}</p>
           </div>
@@ -357,41 +439,65 @@ export default function DashboardClient({
         <div className="topbar-actions">
           <button
             type="button"
-            className="topbar-btn topbar-btn--icon"
-            onClick={() => setAboutOpen(true)}
-            aria-label="Tentang Situs dan Teknologi yang Digunakan"
-            title="Tentang Situs & Teknologi"
+            className="topbar-btn topbar-btn--lang"
+            onClick={toggleLang}
+            aria-label={lang === 'id' ? 'Switch language to English' : 'Ganti bahasa ke Indonesia'}
+            title={lang === 'id' ? 'Switch to English' : 'Ganti ke Bahasa Indonesia'}
           >
-            <span aria-hidden="true">i</span>
+            <span aria-hidden="true">🌐</span>
+            <span>{lang.toUpperCase()}</span>
           </button>
+
+          {!isEmbed && (
+            <button
+              type="button"
+              className="topbar-btn topbar-btn--icon"
+              onClick={() => setAboutOpen(true)}
+              aria-label={t.aboutAria}
+              title={t.aboutTitle}
+            >
+              <span aria-hidden="true">i</span>
+            </button>
+          )}
 
           <button
             type="button"
             className="topbar-btn"
             onClick={toggleTheme}
-            aria-label={theme === 'light' ? 'Aktifkan mode gelap' : 'Aktifkan mode terang'}
+            aria-label={theme === 'light' ? t.themeToDark : t.themeToLight}
           >
             <span aria-hidden="true">{theme === 'light' ? '🌙' : '☀️'}</span>
-            <span className="btn-label"> {theme === 'light' ? 'Gelap' : 'Terang'}</span>
+            <span className="btn-label"> {theme === 'light' ? t.themeDark : t.themeLight}</span>
           </button>
 
-          <button
-            type="button"
-            className="topbar-btn"
-            disabled={isPending}
-            onClick={handleRefresh}
-            aria-label="Muat ulang data"
-          >
-            <span aria-hidden="true">↻</span>
-            <span className="btn-label"> {isPending ? 'Memuat...' : 'Muat Ulang'}</span>
-          </button>
+          {isEmbed ? (
+            <a
+              href={pageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="topbar-btn topbar-btn--link"
+            >
+              {lang === 'en' ? 'Open full ↗' : 'Buka penuh ↗'}
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="topbar-btn"
+              disabled={isPending}
+              onClick={handleRefresh}
+              aria-label={t.reloadAria}
+            >
+              <span aria-hidden="true">↻</span>
+              <span className="btn-label"> {isPending ? t.reloading : t.reload}</span>
+            </button>
+          )}
         </div>
       </header>
 
       {fetchError && (
         <div className="error-banner" role="alert">
           <span>
-            <strong>Gagal Memuat Data:</strong> {fetchError}
+            <strong>{t.fetchErrorTitle}</strong> {fetchError}
           </span>
           <button
             type="button"
@@ -399,7 +505,7 @@ export default function DashboardClient({
             onClick={handleRefresh}
             disabled={isPending}
           >
-            {isPending ? 'Memuat…' : 'Coba lagi'}
+            {isPending ? t.reloading : t.retry}
           </button>
         </div>
       )}
@@ -411,32 +517,39 @@ export default function DashboardClient({
           aria-haspopup="dialog"
           onClick={() => setFilterSheetOpen(true)}
         >
-          <span>Filter</span>
+          <span>{t.filterBtn}</span>
           {activeFilterCount > 0 && (
-            <span className="toolbar-badge" aria-label={`${activeFilterCount} filter aktif`}>
+            <span className="toolbar-badge" aria-label={t.activeFiltersAria(activeFilterCount)}>
               {activeFilterCount}
             </span>
           )}
         </button>
         {activeFilterCount > 0 && (
           <button type="button" className="toolbar-reset" onClick={() => applyFilters(EMPTY_FILTERS)}>
-            ↻ Reset
+            ↻ {t.resetBtn}
           </button>
         )}
         <span className="toolbar-count" role="status">
-          {filtered.length} kejadian
+          {t.incidentsCount(filtered.length)}
         </span>
       </div>
 
       <div className="workspace" data-tab={mobileTab}>
         <aside className="sidebar-panel">
           <div className="sidebar-sticky-top">
-            <p className="sidebar-meta">{metaText}</p>
+            <p className="sidebar-meta">
+              {metaText}
+              {duplicatesHidden > 0 &&
+                (lang === 'en'
+                  ? ` · ${duplicatesHidden} duplicate reports hidden`
+                  : ` · ${duplicatesHidden} laporan ganda disembunyikan`)}
+            </p>
             <IncidentFilters
               allIncidents={initialIncidents}
               filteredIncidents={filtered}
               filters={filters}
               rankings={rankings}
+              lang={lang}
               onChange={applyFilters}
               sheetOpen={filterSheetOpen}
               onSheetOpenChange={setFilterSheetOpen}
@@ -445,11 +558,13 @@ export default function DashboardClient({
 
             {hasTopSummary && (
               <>
-                <StatsSummary summary={topSummary} className="mobile-stats-summary" />
+                {/* Mobile/tablet (< 1024px): selalu terbuka di tab Statistik */}
+                <StatsSummary summary={topSummary} className="mobile-stats-summary" lang={lang} />
 
+                {/* Desktop (≥ 1024px): panel lipat agar sidebar tidak penuh */}
                 <details className="desktop-stats-summary">
-                  <summary>Ringkasan Top 3</summary>
-                  <StatsSummary summary={topSummary} className="stats-summary-body" />
+                  <summary>{t.topSummaryTitle}</summary>
+                  <StatsSummary summary={topSummary} className="stats-summary-body" lang={lang} />
                 </details>
               </>
             )}
@@ -460,6 +575,7 @@ export default function DashboardClient({
               incidents={filtered}
               selectedId={selectedIncident?.id || null}
               onSelect={handleZoomToIncident}
+              lang={lang}
             />
           </div>
         </aside>
@@ -475,22 +591,43 @@ export default function DashboardClient({
               activeKecamatan={filters.kecamatan}
               activeDesa={filters.desa}
               theme={theme}
+              lang={lang}
               onSelectIncident={(item) => setSelectedIncident(item)}
               onSelectKecamatan={handleMapSelectKecamatan}
               onSelectKabupaten={handleMapSelectKabupaten}
               onSelectDesa={handleMapSelectDesa}
               onZoomOutClearFilter={handleZoomOutClearFilter}
             />
+
+          {releaseToast && (
+            <div className="map-toast" role="status">
+              <span>{releaseToast.message}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilters(releaseToast.restore);
+                  setReleaseToast(null);
+                }}
+              >
+                {t.undo}
+              </button>
+              <button type="button" aria-label={t.dismissToast} onClick={() => setReleaseToast(null)}>
+                ✕
+              </button>
+            </div>
+          )}
           </div>
 
           <IncidentDetailCard
+            key={selectedIncident?.id ?? 'none'}
             incident={selectedIncident}
             onClose={() => setSelectedIncident(null)}
+            lang={lang}
           />
         </main>
       </div>
 
-      <nav className="mobile-tabbar" aria-label="Pilih tampilan">
+      <nav className="mobile-tabbar" aria-label={lang === 'en' ? 'Choose view' : 'Pilih tampilan'}>
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -506,6 +643,7 @@ export default function DashboardClient({
         ))}
       </nav>
 
+      {/* Modal Info Sistem ("i") */}
       {aboutOpen && (
         <div className="kpi-modal-backdrop" onClick={() => setAboutOpen(false)}>
           <div
@@ -519,13 +657,15 @@ export default function DashboardClient({
           >
             <div className="kpi-modal-header">
               <h3 id={aboutTitleId} className="kpi-modal-title">
-                Tentang Situs & Arsitektur Sistem
+                {lang === 'en'
+                  ? 'About & System Architecture'
+                  : 'Tentang Situs & Arsitektur Sistem'}
               </h3>
               <button
                 type="button"
                 className="detail-close-btn"
                 onClick={() => setAboutOpen(false)}
-                aria-label="Tutup"
+                aria-label={lang === 'en' ? 'Close' : 'Tutup'}
               >
                 ✕
               </button>
@@ -533,38 +673,90 @@ export default function DashboardClient({
 
             <div className="kpi-modal-body">
               <div className="about-item">
-                <strong>Kerangka Aplikasi Web</strong>
+                <strong>{lang === 'en' ? 'Web Application Framework' : 'Kerangka Aplikasi Web'}</strong>
                 <p>
-                  Next.js (App Router) & TypeScript untuk pemrosesan data sisi server dan
-                  antarmuka responsif mode terang/gelap.
+                  {lang === 'en'
+                    ? 'Next.js (App Router) & TypeScript for server-side data processing and a responsive interface with light/dark mode.'
+                    : 'Next.js (App Router) & TypeScript untuk pemrosesan data sisi server dan antarmuka responsif mode terang/gelap.'}
                 </p>
               </div>
 
               <div className="about-item">
-                <strong>Peta & Batas Administratif</strong>
+                <strong>{lang === 'en' ? 'Map & Administrative Boundaries' : 'Peta & Batas Administratif'}</strong>
                 <p>
-                  Leaflet.js dengan peta dasar OpenStreetMap (OSM) dan poligon batas
-                  administratif Kota Cirebon beserta kecamatan & kelurahan dari Overpass /
-                  Nominatim OSM.
+                  {lang === 'en'
+                    ? 'Leaflet.js with OpenStreetMap (OSM) basemap and administrative boundary polygons for Cirebon City and its 5 districts from Overpass / Nominatim OSM.'
+                    : 'Leaflet.js dengan peta dasar OpenStreetMap (OSM) dan poligon batas administratif Kota Cirebon beserta 5 kecamatan dari Overpass / Nominatim OSM.'}
                 </p>
               </div>
 
               <div className="about-item">
-                <strong>Alur Data & Otomasi Backend</strong>
+                <strong>{lang === 'en' ? 'Data Flow & Backend Automation' : 'Alur Data & Otomasi Backend'}</strong>
                 <p>
-                  Google Forms → Google Sheets → Google Apps Script untuk ekstraksi koordinat
-                  tautan peta, validasi radius wilayah 45 km, serta penyaringan otomatis
-                  kolom pribadi (PII) sebelum dipublikasikan.
+                  {lang === 'en'
+                    ? 'Google Forms → Google Sheets → Google Apps Script for map link coordinate extraction, 45 km service-radius validation, and automatic PII scrubbing before publication.'
+                    : 'Google Forms → Google Sheets → Google Apps Script untuk ekstraksi koordinat tautan peta, validasi radius wilayah 45 km, serta penyaringan otomatis kolom pribadi (PII) sebelum dipublikasikan.'}
                 </p>
               </div>
 
               <div className="about-item">
-                <strong>Klasifikasi & Normalisasi AI</strong>
+                <strong>{lang === 'en' ? 'AI Classification & Normalization' : 'Klasifikasi & Normalisasi AI'}</strong>
                 <p>
-                  Google Gemini API (<code>gemini-3.5-flash-lite</code>) digunakan untuk
-                  menyeragamkan pembagian kelurahan/kecamatan/kabupaten, kategori dugaan
-                  penyebab, objek terbakar, dan konversi taksiran kerugian Rupiah.
+                  {lang === 'en' ? (
+                    <>
+                      Google Gemini API (<code>gemini-3.5-flash-lite</code>) is used to standardize
+                      village/district/city names, suspected cause categories, burned objects, and
+                      estimated loss conversion in Rupiah.
+                    </>
+                  ) : (
+                    <>
+                      Google Gemini API (<code>gemini-3.5-flash-lite</code>) digunakan untuk
+                      menyeragamkan pembagian kelurahan/kecamatan/kabupaten, kategori dugaan
+                      penyebab, objek terbakar, dan konversi taksiran kerugian Rupiah.
+                    </>
+                  )}
                 </p>
+              </div>
+
+              <div className="about-item">
+                <strong>
+                  {lang === 'en' ? 'Embed on Another Website' : 'Cara Embed di Situs Lain'}
+                </strong>
+                <ol className="about-embed-steps">
+                  <li>
+                    {lang === 'en'
+                      ? 'Deploy this dashboard over HTTPS so it can be embedded in other sites.'
+                      : 'Pastikan situs peta ini sudah online (HTTPS) agar bisa dibuka di situs lain.'}
+                  </li>
+                  <li>
+                    {lang === 'en'
+                      ? 'Copy the iframe snippet below and paste it into your HTML/CMS page.'
+                      : 'Salin kode iframe di bawah, lalu tempel di halaman HTML/CMS situs tujuan.'}
+                  </li>
+                  <li>
+                    {lang === 'en'
+                      ? 'Keep ?embed=1 in the URL for the compact header with an Open full link.'
+                      : 'Biarkan parameter ?embed=1 agar tampilan header ringkas dan ada tombol Buka penuh.'}
+                  </li>
+                </ol>
+                <pre className="about-embed-code">
+                  <code>{embedSnippet}</code>
+                </pre>
+                <div className="about-embed-actions">
+                  <button
+                    type="button"
+                    className="about-copy-btn"
+                    onClick={handleCopyEmbed}
+                  >
+                    {embedCopied
+                      ? lang === 'en'
+                        ? 'Copied ✓'
+                        : 'Tersalin ✓'
+                      : lang === 'en'
+                        ? 'Copy iframe code'
+                        : 'Salin kode iframe'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

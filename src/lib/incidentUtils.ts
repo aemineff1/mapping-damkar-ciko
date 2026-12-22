@@ -1,5 +1,39 @@
 import { DASHBOARD_CONFIG } from './config';
-import type { IncidentFilterState, IncidentItem } from './types';
+import type { IncidentFilterState, IncidentItem, KerugianStatus } from './types';
+
+export interface IncidentRecord {
+  id: string;
+  timestamp: string;
+  tanggal: string; // YYYY-MM-DD
+  waktu: string; // HH:mm
+  sortKey: number; // Epoch ms untuk urutkan terbaru di atas
+  jenisKejadian: string;
+  lokasi: string;
+  mapsUrl: string;
+  lat: number | null;
+  lng: number | null;
+  hasValidCoords: boolean;
+  desa: string;
+  kecamatan: string;
+  kabupaten: string;
+  provinsi: string;
+  wilayahKoordinat: string;
+  sumberTitik: string;
+  isGeocodeFailed: boolean;
+  objekAsli: string;
+  objekRapih: string;
+  penyebabAsli: string;
+  penyebabRapih: string;
+  kerugianAsli: string;
+  kerugianNominal: number;
+  luasTerbakar: string;
+  armada: string;
+  personel: string;
+  peleton: string;
+  responseTime: string;
+  unsurEksternal: string;
+  keterangan: string;
+}
 
 export const ORDERED_MONTHS = [
   { value: '01', label: 'Januari' },
@@ -124,8 +158,6 @@ export const ADMIN_CANONICAL_MAP: Record<string, string> = {
   'lemah wungkuk': 'Lemahwungkuk',
   'lemahwungku': 'Lemahwungkuk',
   'lemahwungkuk': 'Lemahwungkuk',
-  'kesepuhan': 'Kasepuhan',
-  'kasepuhan': 'Kasepuhan',
   'karyamula': 'Karyamulya',
   'karya mulya': 'Karyamulya',
   'karyamulya': 'Karyamulya',
@@ -166,33 +198,185 @@ export function normalizeSumberTitik(rawSumber: string): {
   return { label: s, isFailed: false };
 }
 
-export function parseRupiahToNumber(raw: string | number | null | undefined): number {
+const WORD_NUMBERS: Record<string, number> = {
+  seorang: 1, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9, sepuluh: 10,
+};
+
+/**
+ * Jumlah orang dari isian bebas: "1 orang" → 1, "-" / "nihil" / "tidak ada" → 0, kosong → null (belum dicatat),
+ * "dua orang" → 2. Bila ada lebih dari satu angka ("2 dewasa 1 anak") dipakai angka pertama dan ditandai ambigu.
+ */
+export function parsePersonCount(raw: string | number | null | undefined): { n: number | null; ambiguous: boolean } {
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? { n: Math.round(raw), ambiguous: false } : { n: null, ambiguous: false };
+  const s = String(raw ?? '').toLowerCase().trim();
+  if (!s) return { n: null, ambiguous: false };
+  if (/^(?:[-‐–—−.]+|nihil|nol|tidak\s*ada(?:\s+korban)?|tdk\s*ada(?:\s+korban)?|tanpa(?:\s+korban)?|kosong)$/.test(s)) {
+    return { n: 0, ambiguous: false };
+  }
+  const tokens = s.match(/\d+|\b(?:seorang|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b/g) || [];
+  if (tokens.length === 0) return { n: null, ambiguous: true }; // teks tanpa angka: tidak terbaca
+  const values = tokens.map((t) => (/^\d+$/.test(t) ? parseInt(t, 10) : WORD_NUMBERS[t]));
+  const n = values[0];
+  return { n, ambiguous: values.length > 1 || n > 100 };
+}
+
+const LOSS_UNIT_MULT: Record<string, number> = {
+  miliar: 1e9, milyar: 1e9, m: 1e9,
+  juta: 1e6, jt: 1e6, mil: 1e6, // "mil" = million = juta (bukan miliar)
+  ribu: 1e3, rb: 1e3, k: 1e3,
+};
+
+export type LossParseStatus = 'Tercatat' | 'Nihil' | 'Tidak Diisi' | 'Perlu Dicek' | 'Tidak Terbaca';
+
+/** Angka gaya Indonesia: "1.500.000" / "1,5" / "2.5" / "1,500". */
+function parseIdNumber(str: string): number {
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(str)) return parseFloat(str.replace(/\./g, '').replace(',', '.'));
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(str)) return parseFloat(str.replace(/,/g, ''));
+  return parseFloat(str.replace(',', '.'));
+}
+
+/**
+ * Isian bebas "Perkiraan kerugian aset" → Rupiah + status. Algoritmanya SAMA dengan
+ * parseRupiahDetailed_ di Kerugian.gs (Apps Script); ubah keduanya bersamaan.
+ */
+export function parseRupiahDetailed(raw: string | number | null | undefined): {
+  nominal: number;
+  status: LossParseStatus;
+  note: string;
+} {
   if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+    return Number.isFinite(raw) && raw > 0
+      ? { nominal: Math.round(raw), status: 'Tercatat', note: '' }
+      : { nominal: 0, status: 'Nihil', note: '' };
+  }
+  const original = String(raw ?? '').trim();
+  if (!original) return { nominal: 0, status: 'Tidak Diisi', note: '' };
+
+  const s = original
+    .toLowerCase()
+    .replace(/\d+(?:[.,]\d+)?\s*(?:m2|m²|m\s*persegi|meter\w*)(?![a-z])/g, ' ')
+    .replace(/\brp\b\.?|\bidr\b/g, ' ')
+    .replace(/\+\/-|\+-|[±~≈]|\bsekitar\b|\bkurang\s+lebih\b|\blebih\s+kurang\b|\bkl\b\.?|\bperkiraan\b|\btaksiran\b|\bsebesar\b|\bsenilai\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/^[-–—.\s]*$/.test(s)) {
+    return /^[-–—.\s]+$/.test(original)
+      ? { nominal: 0, status: 'Nihil', note: '' }
+      : { nominal: 0, status: 'Tidak Terbaca', note: 'tidak ada nilai uang' };
+  }
+  if (/^(?:0|nihil|tidak\s*ada|tdk\s*ada|kosong|tanpa(?:\s+kerugian)?|tidak\s+ada\s+kerugian)$/.test(s)) {
+    return { nominal: 0, status: 'Nihil', note: '' };
   }
 
-  const s = String(raw || '').toLowerCase().trim();
-  if (!s || s === '-' || s === '0' || /nihil|tidak\s*ada|kosong|belum/.test(s)) {
-    return 0;
+  const tokenRx = /(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(miliar|milyar|juta(?:an)?|jt|ribu|rb|mil|k|m)?(?![a-z0-9²])/g;
+  const tokens: { num: number; unit: string; start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = tokenRx.exec(s)) !== null) {
+    const unit = m[2] ? (m[2] === 'jutaan' ? 'juta' : m[2]) : '';
+    tokens.push({ num: parseIdNumber(m[1]), unit, start: m.index, end: m.index + m[0].length });
+  }
+  const valid = tokens.filter((t) => Number.isFinite(t.num));
+  if (valid.length === 0) return { nominal: 0, status: 'Tidak Terbaca', note: 'tidak ada angka' };
+
+  const mult = (t: { unit: string }) => (t.unit ? LOSS_UNIT_MULT[t.unit] : 1);
+  const rangeSep = /^\s*(?:-|–|—|s\/d|s\.d\.?|sd|sampai|hingga|to|atau|\/)\s*$/;
+  let nominal: number;
+  let review = '';
+
+  if (valid.length === 1) {
+    const t = valid[0];
+    nominal = t.num * mult(t);
+    if (!t.unit && t.num < 1000) review = 'angka tanpa satuan';
+    if (t.unit === 'mil') review = '"mil" dibaca juta';
+  } else {
+    const gaps: string[] = [];
+    for (let i = 0; i < valid.length - 1; i++) gaps.push(s.slice(valid[i].end, valid[i + 1].start));
+    if (gaps.every((g) => rangeSep.test(g))) {
+      const units = valid.map((t) => t.unit);
+      for (let i = units.length - 2; i >= 0; i--) if (!units[i]) units[i] = units[i + 1];
+      const vals = valid.map((t, i) => t.num * (units[i] ? LOSS_UNIT_MULT[units[i]] : 1));
+      nominal = (Math.min(...vals) + Math.max(...vals)) / 2;
+      review = 'rentang, dipakai nilai tengah';
+    } else {
+      const eff = valid.map((t, i) => {
+        if (t.unit) return { v: t.num * LOSS_UNIT_MULT[t.unit], mult: LOSS_UNIT_MULT[t.unit] };
+        const prev = i > 0 ? valid[i - 1] : null;
+        if (prev && prev.unit && t.num < 1000) {
+          const mm = LOSS_UNIT_MULT[prev.unit] / 1000;
+          return { v: t.num * mm, mult: mm };
+        }
+        return null;
+      });
+      const complete = eff.every((e) => e !== null);
+      let descending = complete;
+      for (let i = 0; complete && i < eff.length - 1; i++) {
+        if (!(eff[i]!.mult > eff[i + 1]!.mult)) descending = false;
+      }
+      if (complete && descending) {
+        nominal = eff.reduce((acc, e) => acc + e!.v, 0);
+      } else {
+        const first = valid.filter((t) => t.unit)[0] || valid[0];
+        nominal = first.num * mult(first);
+        review = 'beberapa nilai, dipakai yang pertama';
+      }
+    }
   }
 
-  let multiplier = 1;
-  if (/(?:^|[\s\d.,])(?:miliar|milyar|mil)\b/.test(s)) {
-    multiplier = 1_000_000_000;
-  } else if (/(?:^|[\s\d.,])m\b(?!\s*(?:2|²|persegi|meter|x\s*\d))/.test(s)) {
-    multiplier = 1_000_000_000;
-  } else if (/(?:^|[\s\d.,])(?:juta(?:an)?|jt)\b/.test(s)) {
-    multiplier = 1_000_000;
-  } else if (/(?:^|[\s\d.,])(?:ribu|rb)\b/.test(s)) {
-    multiplier = 1_000;
+  nominal = Math.round(nominal);
+  if (!Number.isFinite(nominal) || nominal < 0) return { nominal: 0, status: 'Tidak Terbaca', note: 'nilai tidak valid' };
+  if (!review && nominal >= 1e9) review = 'nilai ≥ Rp 1 M, mohon diverifikasi';
+  if (nominal > 5e11) review = 'nilai tidak wajar';
+  return { nominal, status: review ? 'Perlu Dicek' : 'Tercatat', note: review };
+}
+
+export function parseRupiahToNumber(raw: string | number | null | undefined): number {
+  return parseRupiahDetailed(raw).nominal;
+}
+
+function lossStatusFromLabel(label: string): KerugianStatus | null {
+  switch (label.trim().toLowerCase()) {
+    case 'tercatat': return 'ok';
+    case 'nihil': return 'nihil';
+    case 'perlu dicek': return 'review';
+    case 'tidak diisi':
+    case 'tidak terbaca': return 'unknown';
+    default: return null;
   }
+}
 
-  const withoutThousandDots = s.replace(/\.(?=\d{3}(?!\d))/g, '');
-  const numMatch = withoutThousandDots.match(/(\d+(?:[.,]\d+)?)/);
-  if (!numMatch) return 0;
+/**
+ * Menentukan nominal + status kerugian.
+ * - Sheet sudah memakai Kerugian.gs (kolom Kerugian_Status ada) → percaya nilai sheet.
+ * - Sheet lama → hitung ulang dari teks isian (parser baru menang atas angka tersimpan yang mungkin salah).
+ */
+function resolveKerugian(
+  raw: string,
+  savedNominal: number,
+  statusLabel: string
+): { nominal: number; status: KerugianStatus } {
+  const fromSheet = lossStatusFromLabel(statusLabel);
+  if (fromSheet) return { nominal: savedNominal, status: fromSheet };
 
-  const val = parseFloat(numMatch[1].replace(',', '.'));
-  return Number.isNaN(val) ? 0 : Math.round(val * multiplier);
+  const parsed = parseRupiahDetailed(raw);
+  if (parsed.status === 'Tidak Terbaca') {
+    return savedNominal > 0
+      ? { nominal: savedNominal, status: 'review' }
+      : { nominal: 0, status: 'unknown' };
+  }
+  const status: KerugianStatus =
+    parsed.status === 'Tercatat' ? 'ok'
+    : parsed.status === 'Nihil' ? 'nihil'
+    : parsed.status === 'Tidak Diisi' ? 'unknown'
+    : 'review';
+  return { nominal: parsed.nominal, status };
+}
+
+function kerugianLabel(status: KerugianStatus, nominal: number): string {
+  if (nominal > 0) return formatRupiahCompact(nominal);
+  if (status === 'unknown') return 'Belum dicatat';
+  if (status === 'review') return 'Perlu dicek';
+  return 'Nihil';
 }
 
 function fnv1aHash36(input: string): string {
@@ -610,9 +794,72 @@ function normHeader(h: string): string {
 
 let lastColumnDiagnosticKey = '';
 
+/**
+ * Cadangan bila sheet belum memakai Kerugian.gs (tanpa kolom Duplikat_Dari): sembunyikan laporan ganda.
+ * Satu kejadian = tanggal sama + selisih jam ≤ 30 menit + lokasi sama (teks, tautan Maps, atau koordinat ≤ 100 m).
+ * Yang dipertahankan: isian paling lengkap; seri → kiriman paling akhir. Algoritma sama dengan markDuplicates_ di Kerugian.gs.
+ */
+function dropDuplicateItems<T extends IncidentItem>(items: T[]): { kept: T[]; dropped: number } {
+  const normText = (v: string) => (v || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+  const minutesOf = (hhmm: string): number | null => {
+    const mt = (hhmm || '').match(/(\d{1,2}):(\d{2})/);
+    return mt && hhmm !== '00:00' ? parseInt(mt[1], 10) * 60 + parseInt(mt[2], 10) : null;
+  };
+  const mapsKey = (u: string) => (/^https?:\/\//i.test(u || '') ? u.split('?')[0].toLowerCase() : '');
+  const completeness = (it: T) =>
+    [
+      it.waktuKeTkpMenit !== null, !!it.berangkatPukul, !!it.tibaPukul, !!it.selesaiPukul,
+      it.kerugianNominal > 0, !!it.luas && it.luas !== '-', it.jumlahPersonel !== '-',
+      it.unsurEksternal !== '-', it.penyebabRapih !== 'Belum Diketahui', it.lat !== null,
+    ].filter(Boolean).length;
+
+  const info = items.map((it, i) => ({
+    i, tgl: it.tanggal, min: minutesOf(it.pukul), lok: normText(it.lokasi), maps: mapsKey(it.mapsUrl),
+    lat: it.lat, lng: it.lng, score: completeness(it),
+  }));
+  const sameWhere = (a: (typeof info)[number], b: (typeof info)[number]) =>
+    (a.lok !== '' && a.lok !== normText('-') && a.lok === b.lok) ||
+    (a.maps !== '' && a.maps === b.maps) ||
+    (a.lat !== null && a.lng !== null && b.lat !== null && b.lng !== null &&
+      haversineDistanceKm(a.lat, a.lng, b.lat, b.lng) <= 0.1);
+  const sameTime = (a: (typeof info)[number], b: (typeof info)[number]) => {
+    if (a.min === null || b.min === null) return true;
+    const d = Math.abs(a.min - b.min);
+    return Math.min(d, 1440 - d) <= 30;
+  };
+
+  const parent = info.map((x) => x.i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+    return x;
+  };
+  const byDate = new Map<string, typeof info>();
+  info.forEach((x) => { if (x.tgl) byDate.set(x.tgl, [...(byDate.get(x.tgl) || []), x]); });
+  byDate.forEach((g) => {
+    for (let a = 0; a < g.length; a++)
+      for (let b = a + 1; b < g.length; b++)
+        if (sameWhere(g[a], g[b]) && sameTime(g[a], g[b])) parent[find(g[a].i)] = find(g[b].i);
+  });
+
+  const clusters = new Map<number, typeof info>();
+  info.forEach((x) => clusters.set(find(x.i), [...(clusters.get(find(x.i)) || []), x]));
+  const drop = new Set<number>();
+  clusters.forEach((c) => {
+    if (c.length < 2) return;
+    const primary = [...c].sort((p, q) => q.score - p.score || q.i - p.i)[0];
+    c.forEach((x) => { if (x.i !== primary.i) drop.add(x.i); });
+  });
+  return { kept: items.filter((_, i) => !drop.has(i)), dropped: drop.size };
+}
+
 export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
+  return parseIncidentsDetailed(csvText).incidents;
+}
+
+/** Sama seperti parseIncidentsFromCsv, plus jumlah laporan ganda yang disembunyikan (untuk transparansi di UI). */
+export function parseIncidentsDetailed(csvText: string): { incidents: IncidentItem[]; duplicatesHidden: number } {
   const matrix = parseCsvMatrix(csvText);
-  if (matrix.length < 2) return [];
+  if (matrix.length < 2) return { incidents: [], duplicatesHidden: 0 };
 
   const headers = matrix[0].map(h => h.trim());
   const normHeaders = headers.map(normHeader);
@@ -646,6 +893,12 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
     objekRapih: headers.indexOf('Objek_Rapih'),
     kerugianAsli: findCol([/^(?!kerugian\s*nominal).*\b(?:kerugian|taksiran)\b/]),
     kerugianNominal: headers.indexOf('Kerugian_Nominal'),
+    kerugianStatus: headers.indexOf('Kerugian_Status'),
+    korbanSelamat: findCol([/\bkorban\s*jiwa\s*selamat\b/, /\bjiwa\s*selamat\b/]),
+    korbanMeninggal: findCol([/\bkorban\s*jiwa\s*meninggal\b/, /\bmeninggal\b/]),
+    korbanLukaBakar: findCol([/\bluka\s*bakar\b/]),
+    korbanLukaLain: findCol([/\bluka\s*lain/]),
+    duplikatDari: headers.indexOf('Duplikat_Dari'),
     luas: findCol([/\bluas\b/]),
     armada: findCol([/\bunit\b/, /\barmada\b/]),
     timeline: findCol([/\btimeline\b/, /\bkronologi\b/]),
@@ -692,16 +945,23 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
   const serviceArea = DASHBOARD_CONFIG.serviceArea as {
     centerLat: number;
     centerLng: number;
-    radiusKm?: number;
+    maxRadiusKm?: number;
   };
-  const maxRadiusKm = serviceArea.radiusKm ?? 45;
+  const maxRadiusKm = serviceArea.maxRadiusKm ?? 45;
 
   const seenIdBase = new Map<string, number>();
-  const items: { item: IncidentItem; sortKey: number }[] = [];
+  const items: (IncidentItem & { sortKey: number })[] = [];
+  let duplicatesHidden = 0;
 
   for (let r = 1; r < matrix.length; r++) {
     const row = matrix[r];
     if (!row.some(c => String(c || '').trim() !== '')) continue;
+
+    // Kerugian.gs menandai laporan ganda lewat kolom Duplikat_Dari: sembunyikan dari statistik.
+    if (col.duplikatDari >= 0 && getCell(row, col.duplikatDari)) {
+      duplicatesHidden++;
+      continue;
+    }
 
     const timestamp = getCell(row, col.timestamp);
     const rawTanggal = getCell(row, col.tanggal);
@@ -739,12 +999,27 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
 
     const dateMeta = formatDateIndonesian(tanggal);
     const sumberNorm = normalizeSumberTitik(getCell(row, col.sumber));
-    const rawKerugian = getCell(row, col.kerugianAsli);
-    const kerugianAsli = /^[-–—.]+$/.test(rawKerugian) ? '' : rawKerugian;
-    const savedNominalStr = getCell(row, col.kerugianNominal).replace(/[^\d]/g, '');
-    const savedNominal = savedNominalStr ? parseInt(savedNominalStr, 10) : 0;
-    const kerugianNominal =
-      savedNominal > 0 ? savedNominal : parseRupiahToNumber(kerugianAsli);
+    const kerugianAsli = getCell(row, col.kerugianAsli);
+    const rawNominal = getCell(row, col.kerugianNominal).trim();
+    let savedNominal = 0;
+    if (rawNominal) {
+      // Tangani notasi ilmiah dari Google Sheets CSV (mis. "5e+06", "2.5e+08", "1e+09")
+      if (/^[+-]?\d+(?:\.\d+)?e[+-]?\d+$/i.test(rawNominal)) {
+        const parsed = Number(rawNominal);
+        savedNominal = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+      } else {
+        const savedNominalStr = rawNominal.replace(/[^\d]/g, '');
+        savedNominal = savedNominalStr ? parseInt(savedNominalStr, 10) : 0;
+      }
+    }
+    const loss = resolveKerugian(kerugianAsli, savedNominal, getCell(row, col.kerugianStatus));
+    const korban = {
+      selamat: parsePersonCount(getCell(row, col.korbanSelamat)),
+      meninggal: parsePersonCount(getCell(row, col.korbanMeninggal)),
+      lukaBakar: parsePersonCount(getCell(row, col.korbanLukaBakar)),
+      lukaLain: parsePersonCount(getCell(row, col.korbanLukaLain)),
+    };
+    const kerugianNominal = loss.nominal;
 
     const baseKey = `${timestamp}|${lokasi.toLowerCase()}|${tanggal}|${waktu}`;
     const count = seenIdBase.get(baseKey) || 0;
@@ -797,68 +1072,78 @@ export function parseIncidentsFromCsv(csvText: string): IncidentItem[] {
         : null;
 
     items.push({
+      id: buildStableIncidentId(timestamp, lokasi, tanggal, waktu, count),
       sortKey: computeIncidentSortKey(tanggal, waktu, timestamp),
-      item: {
-        id: buildStableIncidentId(timestamp, lokasi, tanggal, waktu, count),
-        hari: getCell(row, col.hari) || dateMeta.hari,
-        tanggal,
-        tanggalFormatted: dateMeta.tanggalFormatted,
-        tanggalSumber: rawTanggal ? 'Form' : 'Timestamp',
-        pukul: waktu,
-        pukulFormatted: waktu ? `${waktu} WIB` : '-',
-        year: dateMeta.year,
-        month: dateMeta.month,
-        lokasi: lokasi || '-',
-        mapsUrl: getCell(row, col.maps),
-        provinsi: admin.provinsi,
-        kabupaten: admin.kabupaten,
-        kecamatan: admin.kecamatan,
-        desa: admin.desa,
-        wilayahRingkas: wilayahRingkas || admin.kabupaten || '-',
-        objek: objekAsli || objekRapih,
-        objekRapih,
-        status: getCell(row, col.status) || 'Selesai',
-        penyebabRaw: penyebabRaw || '-',
-        penyebabRapih,
-        waktuKeTkpMenit,
-        durasiPemadamanMenit: durasiMenit,
-        durasi: durasiRaw || '-',
-        unit: getCell(row, col.armada) || '-',
-        luas: getCell(row, col.luas) || '-',
-        timeline: cleanTimelineText(timelineRaw),
-        berangkatPukul: formatClock(berangkatClock),
-        tibaPukul: formatClock(tibaClock),
-        pelaksana: getCell(row, col.pelaksana),
-        awalPemadamanPukul: formatClock(awalPemadamanClock),
-        awalPendinginanPukul: formatClock(awalPendinginanClock),
-        selesaiPukul: formatClock(selesaiClock),
-        totalDiLokasiMenit: minutesBetween(tibaClock, selesaiClock),
-        posBerangkat: normalizePosBerangkat(getCell(row, col.pelaksana)),
-        peleton: getCell(row, col.peleton) || '-',
-        jumlahPersonel: getCell(row, col.personel) || '-',
-        unsurEksternal: getCell(row, col.unsurEksternal) || '-',
-        kerugianText:
-          kerugianAsli ||
-          (kerugianNominal > 0 ? formatRupiahCompact(kerugianNominal) : 'Nihil / Tidak Tercatat'),
-        kerugianNominal,
-        hasKerugian: kerugianNominal > 0,
-        lat,
-        lng,
-        sumberTitik: sumberNorm.label,
-        isInServiceArea,
-        lastSync: getCell(row, col.lastSync),
-      },
+      hari: getCell(row, col.hari) || dateMeta.hari,
+      tanggal,
+      tanggalFormatted: dateMeta.tanggalFormatted,
+      tanggalSumber: rawTanggal ? 'Form' : 'Timestamp',
+      pukul: waktu,
+      pukulFormatted: waktu ? `${waktu} WIB` : '-',
+      year: dateMeta.year,
+      month: dateMeta.month,
+      lokasi: lokasi || '-',
+      mapsUrl: getCell(row, col.maps),
+      provinsi: admin.provinsi,
+      kabupaten: admin.kabupaten,
+      kecamatan: admin.kecamatan,
+      desa: admin.desa,
+      wilayahRingkas: wilayahRingkas || admin.kabupaten || '-',
+      objek: objekAsli || objekRapih,
+      objekRapih,
+      status: getCell(row, col.status) || 'Selesai',
+      penyebabRaw: penyebabRaw || '-',
+      penyebabRapih,
+      waktuKeTkpMenit,
+      durasiPemadamanMenit: durasiMenit,
+      durasi: durasiRaw || '-',
+      unit: getCell(row, col.armada) || '-',
+      luas: getCell(row, col.luas) || '-',
+      timeline: cleanTimelineText(timelineRaw),
+      berangkatPukul: formatClock(berangkatClock),
+      tibaPukul: formatClock(tibaClock),
+      pelaksana: getCell(row, col.pelaksana),
+      awalPemadamanPukul: formatClock(awalPemadamanClock),
+      awalPendinginanPukul: formatClock(awalPendinginanClock),
+      selesaiPukul: formatClock(selesaiClock),
+      totalDiLokasiMenit: minutesBetween(tibaClock, selesaiClock),
+      posBerangkat: normalizePosBerangkat(getCell(row, col.pelaksana)),
+      peleton: getCell(row, col.peleton) || '-',
+      jumlahPersonel: getCell(row, col.personel) || '-',
+      unsurEksternal: getCell(row, col.unsurEksternal) || '-',
+      kerugianText: kerugianLabel(loss.status, kerugianNominal),
+      kerugianStatus: loss.status,
+      korbanSelamat: korban.selamat.n,
+      korbanMeninggal: korban.meninggal.n,
+      korbanLukaBakar: korban.lukaBakar.n,
+      korbanLukaLain: korban.lukaLain.n,
+      korbanAmbigu:
+        korban.selamat.ambiguous || korban.meninggal.ambiguous || korban.lukaBakar.ambiguous || korban.lukaLain.ambiguous,
+      kerugianNominal,
+      hasKerugian: kerugianNominal > 0,
+      lat,
+      lng,
+      sumberTitik: sumberNorm.label,
+      isInServiceArea,
+      lastSync: getCell(row, col.lastSync),
     });
   }
 
-  return items
-    .sort((a, b) => {
-      if (b.sortKey !== a.sortKey) return b.sortKey - a.sortKey;
-      const da = `${a.item.tanggal || ''} ${a.item.pukul || ''}`;
-      const db = `${b.item.tanggal || ''} ${b.item.pukul || ''}`;
-      return db.localeCompare(da);
-    })
-    .map((entry) => entry.item);
+  let finalItems = items;
+  if (col.duplikatDari < 0) {
+    const { kept, dropped } = dropDuplicateItems(items);
+    finalItems = kept;
+    duplicatesHidden += dropped;
+  }
+
+  return {
+    incidents: sortIncidentsNewestFirst(finalItems).map((row) => {
+      const item: IncidentItem & { sortKey?: number } = { ...row };
+      delete item.sortKey;
+      return item;
+    }),
+    duplicatesHidden,
+  };
 }
 
 export function formatRupiahCompact(nominal: number): string {
