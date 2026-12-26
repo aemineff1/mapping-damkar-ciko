@@ -88,55 +88,56 @@ export class HeatmapCanvasOverlay {
     const size = this.map.getSize();
     const width = Math.max(1, size.x);
     const height = Math.max(1, size.y);
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const pxW = Math.round(width * dpr);
+    const pxH = Math.round(height * dpr);
 
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
+    if (this.canvas.width !== pxW || this.canvas.height !== pxH) {
+      this.canvas.width = pxW;
+      this.canvas.height = pxH;
+      this.canvas.style.width = `${width}px`;
+      this.canvas.style.height = `${height}px`;
     }
 
     const topLeft = this.map.containerPointToLayerPoint([0, 0]);
     L.DomUtil.setPosition(this.canvas, topLeft);
 
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pxW, pxH);
 
     if (this.points.length === 0) return;
 
     const zoom = this.map.getZoom();
     // Radius adaptif agar tetap halus saat kota di-zoom out maupun saat zoom in ke kelurahan.
-    const radius = Math.max(18, Math.min(44, Math.round(16 + (zoom - 11) * 4.5)));
+    const radius = Math.max(18, Math.min(44, Math.round(16 + (zoom - 11) * 4.5))) * dpr;
     const baseAlpha = zoom >= 14 ? 0.34 : 0.24;
 
     for (const pt of this.points) {
       const containerPt = this.map.latLngToContainerPoint([pt.lat, pt.lng]);
+      const x = containerPt.x * dpr;
+      const y = containerPt.y * dpr;
       if (
-        containerPt.x < -radius ||
-        containerPt.y < -radius ||
-        containerPt.x > width + radius ||
-        containerPt.y > height + radius
+        x < -radius ||
+        y < -radius ||
+        x > pxW + radius ||
+        y > pxH + radius
       ) {
         continue;
       }
 
       const alpha = Math.min(0.65, baseAlpha * (pt.intensity ?? 1));
-      const grad = ctx.createRadialGradient(
-        containerPt.x,
-        containerPt.y,
-        0,
-        containerPt.x,
-        containerPt.y,
-        radius
-      );
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
       grad.addColorStop(0, `rgba(0,0,0,${alpha})`);
       grad.addColorStop(0.55, `rgba(0,0,0,${alpha * 0.42})`);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(containerPt.x, containerPt.y, radius, 0, Math.PI * 2);
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const img = ctx.getImageData(0, 0, width, height);
+    const img = ctx.getImageData(0, 0, pxW, pxH);
     const data = img.data;
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];

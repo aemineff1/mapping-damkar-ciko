@@ -169,9 +169,17 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, '&quot;');
 }
 
+interface RegionCenters {
+  city: Map<string, [number, number]>;
+  kecamatan: Map<string, [number, number]>;
+  desa: Map<string, [number, number]>;
+  desaFallback: Map<string, [number, number]>;
+}
+
 function groupIncidentsByRegion(
   items: MappableIncident[],
-  level: Exclude<AdminGroupLevel, 'point'>
+  level: Exclude<AdminGroupLevel, 'point'>,
+  regionCenters?: RegionCenters
 ): RegionCluster[] {
   const grouped = new Map<string, MappableIncident[]>();
 
@@ -211,12 +219,32 @@ function groupIncidentsByRegion(
 
     if (level === 'kabupaten') {
       const normKab = label.toLowerCase();
-      if (normKab === 'kota cirebon') {
+      const polyCenter = regionCenters?.city.get(normKab);
+      if (polyCenter) {
+        centerLat = polyCenter[0];
+        centerLng = polyCenter[1];
+      } else if (normKab === 'kota cirebon') {
         centerLat = -6.7185;
         centerLng = 108.5565;
       } else if (normKab === 'kabupaten cirebon' || normKab === 'kab. cirebon') {
         centerLat = -6.7615;
         centerLng = 108.4795;
+      }
+    } else if (level === 'kecamatan' && regionCenters) {
+      const polyCenter = regionCenters.kecamatan.get(label.toLowerCase());
+      if (polyCenter) {
+        centerLat = polyCenter[0];
+        centerLng = polyCenter[1];
+      }
+    } else if (level === 'desa' && regionCenters) {
+      const normDesa = label.toLowerCase();
+      const normKec = (parts[1] || '').toLowerCase();
+      const polyCenter =
+        regionCenters.desa.get(`${normDesa}||${normKec}`) ||
+        regionCenters.desaFallback.get(normDesa);
+      if (polyCenter) {
+        centerLat = polyCenter[0];
+        centerLng = polyCenter[1];
       }
     }
 
@@ -233,6 +261,119 @@ function groupIncidentsByRegion(
   });
 
   return clusters.sort((a, b) => b.items.length - a.items.length);
+}
+
+type GeoRing = number[][];
+
+function ringSignedArea(ring: GeoRing): number {
+  let sum = 0;
+  for (let i = 0, n = ring.length; i < n; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % n];
+    sum += x0 * y1 - x1 * y0;
+  }
+  return sum * 0.5;
+}
+
+function ringCentroid(ring: GeoRing): [number, number] | null {
+  let area2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0, n = ring.length; i < n; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % n];
+    const cross = x0 * y1 - x1 * y0;
+    area2 += cross;
+    cx += (x0 + x1) * cross;
+    cy += (y0 + y1) * cross;
+  }
+  if (Math.abs(area2) < 1e-12) return null;
+  return [cx / (3 * area2), cy / (3 * area2)];
+}
+
+function pointInRing(x: number, y: number, ring: GeoRing): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function distToRing(x: number, y: number, ring: GeoRing): number {
+  let minSq = Infinity;
+  for (let i = 0, n = ring.length; i < n; i++) {
+    const [ax, ay] = ring[i];
+    const [bx, by] = ring[(i + 1) % n];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lenSq)) : 0;
+    const px = ax + t * dx;
+    const py = ay + t * dy;
+    const dSq = (x - px) * (x - px) + (y - py) * (y - py);
+    if (dSq < minSq) minSq = dSq;
+  }
+  return Math.sqrt(minSq);
+}
+
+/**
+ * Titik tengah geometris poligon (centroid shoelace dari garis tepi).
+ * Jika poligon cekung sehingga centroid jatuh di luar, cari titik terjauh dari tepi di dalam poligon.
+ */
+function getPolygonCenter(geometry: { type: 'Polygon' | 'MultiPolygon'; coordinates: number[][][] | number[][][][] }): [number, number] | null {
+  let rings: GeoRing[] = [];
+  if (geometry.type === 'Polygon') {
+    const coords = geometry.coordinates as number[][][];
+    rings = coords[0] ? [coords[0]] : [];
+  } else if (geometry.type === 'MultiPolygon') {
+    const coords = geometry.coordinates as number[][][][];
+    rings = coords.map((poly) => poly[0]).filter((r): r is GeoRing => Array.isArray(r) && r.length >= 3);
+  }
+  if (!rings.length) return null;
+
+  let mainRing = rings[0];
+  let maxArea = Math.abs(ringSignedArea(mainRing));
+  for (let i = 1; i < rings.length; i++) {
+    const a = Math.abs(ringSignedArea(rings[i]));
+    if (a > maxArea) {
+      maxArea = a;
+      mainRing = rings[i];
+    }
+  }
+
+  const c = ringCentroid(mainRing);
+  if (c && Number.isFinite(c[0]) && Number.isFinite(c[1]) && pointInRing(c[0], c[1], mainRing)) {
+    return [c[1], c[0]]; // GeoJSON [lng, lat] -> Leaflet [lat, lng]
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of mainRing) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const steps = 24;
+  let bestX = (minX + maxX) * 0.5;
+  let bestY = (minY + maxY) * 0.5;
+  let bestDist = -1;
+  for (let ix = 1; ix < steps; ix++) {
+    const x = minX + ((maxX - minX) * ix) / steps;
+    for (let iy = 1; iy < steps; iy++) {
+      const y = minY + ((maxY - minY) * iy) / steps;
+      if (!pointInRing(x, y, mainRing)) continue;
+      const d = distToRing(x, y, mainRing);
+      if (d > bestDist) {
+        bestDist = d;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+  return Number.isFinite(bestY) && Number.isFinite(bestX) ? [bestY, bestX] : null;
 }
 
 function getDrawerSafeCenter(
@@ -392,6 +533,47 @@ export default function IncidentMap({
     });
     return map;
   }, [incidents]);
+
+  const regionCenters = useMemo<RegionCenters>(() => {
+    const centers: RegionCenters = {
+      city: new Map(),
+      kecamatan: new Map(),
+      desa: new Map(),
+      desaFallback: new Map(),
+    };
+    if (!boundaryData) return centers;
+    boundaryData.features.forEach((feat) => {
+      try {
+        const c = getPolygonCenter(feat.geometry);
+        if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return;
+        const level = feat.properties.level;
+        if (level === 'city') {
+          const name = String(feat.properties.kabupaten || feat.properties.name || 'kota cirebon')
+            .trim()
+            .toLowerCase();
+          centers.city.set(name, c);
+          if (!centers.city.has('kota cirebon')) {
+            centers.city.set('kota cirebon', c);
+          }
+        } else if (level === 'kecamatan') {
+          const kec = String(feat.properties.kecamatan || '').trim().toLowerCase();
+          if (kec) centers.kecamatan.set(kec, c);
+        } else if (level === 'desa') {
+          const desa = String(feat.properties.name || '').trim().toLowerCase();
+          const kec = String(feat.properties.kecamatan || '').trim().toLowerCase();
+          if (desa) {
+            centers.desa.set(`${desa}||${kec}`, c);
+            if (!centers.desaFallback.has(desa)) {
+              centers.desaFallback.set(desa, c);
+            }
+          }
+        }
+      } catch {
+        /* abaikan geometri tidak valid */
+      }
+    });
+    return centers;
+  }, [boundaryData]);
 
   // Level kelompok: lihat resolveGroupLevel (lib/groupLevel.ts). "Otomatis" mengikuti zoom; level yang dikunci
   // (termasuk yang menempel setelah drill-down) tetap berlaku saat zoom out.
@@ -849,8 +1031,75 @@ export default function IncidentMap({
     if (activeGroupLevel !== 'point') {
       const clusters = groupIncidentsByRegion(
         mappableIncidents,
-        activeGroupLevel
+        activeGroupLevel,
+        regionCenters
       );
+
+      // Khusus Kota Cirebon: tetap tampilkan pill 0 di level kecamatan & kel/desa jika tidak ada kejadian terfilter.
+      const isKotaScope =
+        !activeKabupaten || activeKabupaten.toLowerCase().includes('kota cirebon');
+      if (boundaryData && isKotaScope) {
+        if (activeGroupLevel === 'kecamatan') {
+          const existingKec = new Set(
+            clusters.map((c) => c.label.trim().toLowerCase())
+          );
+          boundaryData.features.forEach((feat) => {
+            if (feat.properties.level !== 'kecamatan') return;
+            const kecName = String(feat.properties.kecamatan || '').trim();
+            const kecKey = kecName.toLowerCase();
+            if (!kecName || existingKec.has(kecKey)) return;
+            if (activeKecamatan && activeKecamatan.toLowerCase() !== kecKey) return;
+            const center = regionCenters.kecamatan.get(kecKey);
+            if (!center) return;
+            existingKec.add(kecKey);
+            clusters.push({
+              id: `kecamatan-${kecName}||Kota Cirebon`,
+              label: kecName,
+              subLabel: 'Kota Cirebon',
+              kecamatan: kecName,
+              kabupaten: 'Kota Cirebon',
+              lat: center[0],
+              lng: center[1],
+              items: [],
+            });
+          });
+        } else if (activeGroupLevel === 'desa') {
+          const existingDesa = new Set(
+            clusters.map((c) => `${c.label.trim().toLowerCase()}||${(c.kecamatan || '').trim().toLowerCase()}`)
+          );
+          const existingDesaNoKec = new Set(
+            clusters
+              .filter((c) => !(c.kecamatan || '').trim())
+              .map((c) => c.label.trim().toLowerCase())
+          );
+          boundaryData.features.forEach((feat) => {
+            if (feat.properties.level !== 'desa') return;
+            const desaName = String(feat.properties.name || '').trim();
+            const kecName = String(feat.properties.kecamatan || '').trim();
+            const desaKey = desaName.toLowerCase();
+            const kecKey = kecName.toLowerCase();
+            if (!desaName) return;
+            if (existingDesa.has(`${desaKey}||${kecKey}`) || existingDesaNoKec.has(desaKey)) return;
+            if (activeKecamatan && activeKecamatan.toLowerCase() !== kecKey) return;
+            if (activeDesa && activeDesa.toLowerCase() !== desaKey) return;
+            const center =
+              regionCenters.desa.get(`${desaKey}||${kecKey}`) ||
+              regionCenters.desaFallback.get(desaKey);
+            if (!center) return;
+            existingDesa.add(`${desaKey}||${kecKey}`);
+            clusters.push({
+              id: `desa-${desaName}||${kecName}||Kota Cirebon`,
+              label: desaName,
+              subLabel: kecName ? `${kecName}, Kota Cirebon` : 'Kota Cirebon',
+              kecamatan: kecName,
+              kabupaten: 'Kota Cirebon',
+              lat: center[0],
+              lng: center[1],
+              items: [],
+            });
+          });
+        }
+      }
 
       // Warna pill = kelas jumlah di level yang sama dengan poligon (satu skala, satu warna per wilayah).
       const pillScale =
@@ -866,9 +1115,11 @@ export default function IncidentMap({
           (it) => it.id === selectedId
         );
         const pillVars =
-          pillScale && pillScale.classOf(count) >= 0
-            ? `--pill-bg:${pillScale.colorFor(count)};--pill-fg:${pillScale.textColorFor(count)};`
-            : '';
+          pillScale && count === 0
+            ? `--pill-bg:${ZERO_FILL};--pill-fg:#0f172a;`
+            : pillScale && pillScale.classOf(count) >= 0
+              ? `--pill-bg:${pillScale.colorFor(count)};--pill-fg:${pillScale.textColorFor(count)};`
+              : '';
 
         const icon = L.divIcon({
           html: `
@@ -910,9 +1161,15 @@ export default function IncidentMap({
           L.DomEvent.stopPropagation(e);
           clusterMarker.closeTooltip();
 
-          const groupBounds = L.latLngBounds(
-            cluster.items.map((it) => [it.lat, it.lng] as [number, number])
-          );
+          const groupBounds =
+            cluster.items.length > 0
+              ? L.latLngBounds(
+                  cluster.items.map((it) => [it.lat, it.lng] as [number, number])
+                )
+              : null;
+          const targetCenter = groupBounds
+            ? groupBounds.getCenter()
+            : L.latLng(cluster.lat, cluster.lng);
 
           // Klik tingkat Kota/Kab -> otomatis isi filter Kota/Kab + zoom ke Kecamatan
           if (activeGroupLevel === 'kabupaten') {
@@ -924,7 +1181,7 @@ export default function IncidentMap({
               onSelectKabupatenRef.current(cluster.label);
             }
             programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
-            map.flyTo(groupBounds.getCenter(), KECAMATAN_ZOOM, {
+            map.flyTo(targetCenter, KECAMATAN_ZOOM, {
               duration: 0.55,
             });
             return;
@@ -939,7 +1196,7 @@ export default function IncidentMap({
             // Level menempel: zoom out dari sini tetap menampilkan Kel/Desa (bukan balik ke Kecamatan).
             setGroupMode('desa');
             programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
-            map.flyTo(groupBounds.getCenter(), DESA_ZOOM, {
+            map.flyTo(targetCenter, DESA_ZOOM, {
               duration: 0.55,
             });
             return;
@@ -971,10 +1228,12 @@ export default function IncidentMap({
             return;
           }
 
-          const boundsZoom = map.getBoundsZoom(groupBounds, false, L.point(60, 60));
+          const boundsZoom = groupBounds
+            ? map.getBoundsZoom(groupBounds, false, L.point(60, 60))
+            : POINT_MIN_ZOOM;
           const nextZoom = Math.min(Math.max(boundsZoom, POINT_MIN_ZOOM), 17);
           programmaticUntilRef.current = Date.now() + PROGRAMMATIC_WINDOW_MS;
-          map.flyTo(groupBounds.getCenter(), nextZoom, { duration: 0.55 });
+          map.flyTo(targetCenter, nextZoom, { duration: 0.55 });
         });
 
         clusterMarker.addTo(layer);
@@ -1012,7 +1271,7 @@ export default function IncidentMap({
       if (isSel) marker.bringToFront();
       markersMapRef.current[item.id] = marker;
     });
-  }, [mappableIncidents, activeGroupLevel, selectedId, theme, colorByCount, kecScale, desaScale, compactPills]);
+  }, [mappableIncidents, activeGroupLevel, selectedId, theme, colorByCount, kecScale, desaScale, compactPills, regionCenters, boundaryData, activeKabupaten, activeKecamatan, activeDesa]);
 
   // 8. Pastikan pin terpilih terlihat jelas (tidak ketutup drawer kanan / bottom sheet)
   useEffect(() => {
@@ -1163,6 +1422,7 @@ export default function IncidentMap({
             onClick={() => {
               setLevelMenuOpen((open) => !open);
               setLayerMenuOpen(false);
+              setLabelMenuOpen(false);
             }}
           >
             <span>{levelTriggerText}</span>
@@ -1204,6 +1464,7 @@ export default function IncidentMap({
             onClick={() => {
               setLayerMenuOpen((open) => !open);
               setLevelMenuOpen(false);
+              setLabelMenuOpen(false);
             }}
           >
             <span>
@@ -1281,7 +1542,14 @@ export default function IncidentMap({
             }}
           >
             <span>
-              Label: {labelMode === 'full' ? 'Full' : labelMode === 'count' ? 'Count' : 'Hide'}
+              Label:{' '}
+              {labelMode === 'full'
+                ? 'Full'
+                : labelMode === 'count'
+                  ? lang === 'en'
+                    ? 'Number'
+                    : 'Angka'
+                  : 'Hide'}
             </span>
             <span aria-hidden="true">▾</span>
           </button>
@@ -1296,11 +1564,11 @@ export default function IncidentMap({
                 {
                   id: 'full' as const,
                   label: 'Full',
-                  hint: lang === 'en' ? 'Count + name' : 'Angka + nama',
+                  hint: lang === 'en' ? 'Number + name' : 'Angka + nama',
                 },
                 {
                   id: 'count' as const,
-                  label: 'Count',
+                  label: lang === 'en' ? 'Number' : 'Angka',
                   hint: lang === 'en' ? 'Number only' : 'Angka saja',
                 },
                 {

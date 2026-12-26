@@ -241,6 +241,8 @@ body {
 
 @media (min-width: 1024px) {
   .sidebar-panel {
+    position: relative;
+    z-index: 2;
     width: clamp(340px, 26vw, 460px);
     flex-shrink: 0;
     border-bottom: none;
@@ -253,8 +255,11 @@ body {
 .map-stage {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 420px;
   display: flex;
+  overflow: hidden;
+  isolation: isolate;
 }
 
 .topbar-btn--icon {

@@ -25,6 +25,19 @@ export default function IncidentList({
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
+  // Reset pagination ke 20 item setiap hasil filter berubah.
+  const listSig = useMemo(
+    () => `${incidents.length}:${incidents[0]?.id ?? ''}:${incidents[incidents.length - 1]?.id ?? ''}`,
+    [incidents]
+  );
+  const prevListSigRef = useRef(listSig);
+  useEffect(() => {
+    if (prevListSigRef.current !== listSig) {
+      prevListSigRef.current = listSig;
+      setVisibleCount(PAGE_SIZE);
+    }
+  }, [listSig]);
+
   // Jika user memilih pin di peta yang berada di luar batas tampilan saat ini, perluas otomatis.
   const selectedIndex = useMemo(
     () => (selectedId ? incidents.findIndex((i) => i.id === selectedId) : -1),
