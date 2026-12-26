@@ -822,133 +822,203 @@ export default function IncidentFilters({
           </div>
 
           <div className="filter-controls">
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Year' : 'Filter Tahun'}
-              value={filters.year}
-              onChange={(e) => onChange({ ...filters, year: e.target.value })}
-            >
-              <option value="">{isEn ? 'All Years' : 'Semua Tahun'}</option>
-              {yearOptions.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+            <div className="filter-group filter-span-2">
+              <div className="filter-group-title">{isEn ? 'Time' : 'Waktu'}</div>
+              <div className="filter-group-grid">
+                <label className="filter-field">
+                  <span className="filter-field-label">{isEn ? 'Year' : 'Tahun'}</span>
+                  <select
+                    className="filter-select"
+                    aria-label={isEn ? 'Filter Year' : 'Filter Tahun'}
+                    value={filters.year}
+                    onChange={(e) => onChange({ ...filters, year: e.target.value })}
+                  >
+                    <option value="">{isEn ? 'All' : 'Semua'}</option>
+                    {yearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Month' : 'Filter Bulan'}
-              value={filters.month}
-              onChange={(e) => onChange({ ...filters, month: e.target.value })}
-            >
-              <option value="">{isEn ? 'All Months' : 'Semua Bulan'}</option>
-              {ORDERED_MONTHS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+                <label className="filter-field">
+                  <span className="filter-field-label">{isEn ? 'Month' : 'Bulan'}</span>
+                  <select
+                    className="filter-select"
+                    aria-label={isEn ? 'Filter Month' : 'Filter Bulan'}
+                    value={filters.month}
+                    onChange={(e) => onChange({ ...filters, month: e.target.value })}
+                  >
+                    <option value="">{isEn ? 'All' : 'Semua'}</option>
+                    {ORDERED_MONTHS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Province' : 'Filter Provinsi'}
-              value={filters.province}
-              onChange={(e) => handleProvinceChange(e.target.value)}
-            >
-              <option value="">{isEn ? 'All Provinces' : 'Semua Provinsi'}</option>
-              {provinceOptions.map((prov) => (
-                <option key={prov} value={prov}>
-                  {prov}
-                </option>
-              ))}
-            </select>
+            <div className="filter-group filter-span-2">
+              <div className="filter-group-title">{isEn ? 'Area' : 'Wilayah'}</div>
+              <div className="filter-group-grid">
+                {(provinceOptions.length > 1 || filters.province) && (
+                  <label className="filter-field">
+                    <span className="filter-field-label">{isEn ? 'Province' : 'Provinsi'}</span>
+                    <select
+                      className="filter-select"
+                      aria-label={isEn ? 'Filter Province' : 'Filter Provinsi'}
+                      value={filters.province}
+                      onChange={(e) => handleProvinceChange(e.target.value)}
+                    >
+                      <option value="">{isEn ? 'All' : 'Semua'}</option>
+                      {provinceOptions.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {prov}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter City or Regency' : 'Filter Kota atau Kabupaten'}
-              value={filters.kabupaten}
-              onChange={(e) => handleKabupatenChange(e.target.value)}
-            >
-              <option value="">{isEn ? 'All Cities / Regencies' : 'Semua Kota / Kab'}</option>
-              {kabupatenOptions.map((kab) => (
-                <option key={kab} value={kab}>
-                  {kab}
-                </option>
-              ))}
-            </select>
+                <label
+                  className={`filter-field ${
+                    provinceOptions.length > 1 || filters.province ? '' : 'filter-span-2'
+                  }`}
+                >
+                  <span className="filter-field-label">{isEn ? 'City / Regency' : 'Kota / Kab'}</span>
+                  <select
+                    className="filter-select"
+                    aria-label={isEn ? 'Filter City or Regency' : 'Filter Kota atau Kabupaten'}
+                    value={filters.kabupaten}
+                    onChange={(e) => handleKabupatenChange(e.target.value)}
+                  >
+                    <option value="">{isEn ? 'All Cities / Regencies' : 'Semua Kota / Kab'}</option>
+                    {kabupatenOptions.map((kab) => (
+                      <option key={kab} value={kab}>
+                        {kab}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter District' : 'Filter Kecamatan'}
-              value={filters.kecamatan}
-              onChange={(e) => handleKecamatanChange(e.target.value)}
-            >
-              <option value="">{isEn ? 'All Districts' : 'Semua Kecamatan'}</option>
-              {kecamatanOptions.map((kec) => (
-                <option key={kec} value={kec}>
-                  {kec}
-                </option>
-              ))}
-            </select>
+                <label className="filter-field">
+                  <span className="filter-field-label">{isEn ? 'District' : 'Kecamatan'}</span>
+                  <select
+                    className="filter-select"
+                    aria-label={isEn ? 'Filter District' : 'Filter Kecamatan'}
+                    value={filters.kecamatan}
+                    onChange={(e) => handleKecamatanChange(e.target.value)}
+                  >
+                    <option value="">{isEn ? 'All' : 'Semua'}</option>
+                    {kecamatanOptions.map((kec) => (
+                      <option key={kec} value={kec}>
+                        {kec}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Village' : 'Filter Kelurahan atau Desa'}
-              value={filters.desa}
-              onChange={(e) => handleDesaChange(e.target.value)}
-            >
-              <option value="">{isEn ? 'All Villages' : 'Semua Kel. / Desa'}</option>
-              {desaOptions.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+                <label className="filter-field">
+                  <span className="filter-field-label">{isEn ? 'Village' : 'Kel / Desa'}</span>
+                  <select
+                    className="filter-select"
+                    aria-label={isEn ? 'Filter Village' : 'Filter Kelurahan atau Desa'}
+                    value={filters.desa}
+                    onChange={(e) => handleDesaChange(e.target.value)}
+                  >
+                    <option value="">{isEn ? 'All' : 'Semua'}</option>
+                    {desaOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Suspected Cause' : 'Filter Dugaan Penyebab'}
-              value={filters.cause}
-              onChange={(e) => onChange({ ...filters, cause: e.target.value })}
-            >
-              <option value="">{isEn ? 'All Causes' : 'Semua Dugaan'}</option>
-              {CAUSE_OPTIONS.map((cause) => (
-                <option key={cause} value={cause}>
-                  {cause}
-                </option>
-              ))}
-            </select>
+            {(() => {
+              const advancedActiveCount = [
+                filters.cause,
+                filters.object,
+                filters.lossMode !== 'all' ? 'active' : '',
+              ].filter(Boolean).length;
 
-            <select
-              className="filter-select"
-              aria-label={isEn ? 'Filter Burned Object' : 'Filter Objek Terbakar'}
-              value={filters.object}
-              onChange={(e) => onChange({ ...filters, object: e.target.value })}
-            >
-              <option value="">{isEn ? 'All Objects' : 'Semua Objek'}</option>
-              {OBJECT_OPTIONS.map((obj) => (
-                <option key={obj} value={obj}>
-                  {obj}
-                </option>
-              ))}
-            </select>
+              return (
+                <details
+                  className="filter-advanced filter-span-2"
+                  open={advancedActiveCount > 0 || undefined}
+                >
+                  <summary className="filter-advanced-summary">
+                    <span>{isEn ? 'Incident Filters' : 'Filter Lanjutan'}</span>
+                    {advancedActiveCount > 0 && (
+                      <span className="filter-advanced-badge">{advancedActiveCount}</span>
+                    )}
+                  </summary>
+                  <div className="filter-group-grid">
+                    <label className="filter-field">
+                      <span className="filter-field-label">{isEn ? 'Cause' : 'Dugaan'}</span>
+                      <select
+                        className="filter-select"
+                        aria-label={isEn ? 'Filter Suspected Cause' : 'Filter Dugaan Penyebab'}
+                        value={filters.cause}
+                        onChange={(e) => onChange({ ...filters, cause: e.target.value })}
+                      >
+                        <option value="">{isEn ? 'All' : 'Semua'}</option>
+                        {CAUSE_OPTIONS.map((cause) => (
+                          <option key={cause} value={cause}>
+                            {cause}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-            <select
-              className="filter-select filter-span-2"
-              aria-label={isEn ? 'Filter Loss' : 'Filter Kerugian'}
-              value={filters.lossMode}
-              onChange={(e) =>
-                onChange({
-                  ...filters,
-                  lossMode: e.target.value as IncidentFilterState['lossMode'],
-                })
-              }
-            >
-              <option value="all">{isEn ? 'All Losses' : 'Semua Kerugian'}</option>
-              <option value="with_loss">{isEn ? 'With Estimated Loss' : 'Ada Taksiran Kerugian'}</option>
-              <option value="no_loss">{isEn ? 'No / Zero Loss' : 'Tanpa / Nihil Kerugian'}</option>
-            </select>
+                    <label className="filter-field">
+                      <span className="filter-field-label">{isEn ? 'Object' : 'Objek'}</span>
+                      <select
+                        className="filter-select"
+                        aria-label={isEn ? 'Filter Burned Object' : 'Filter Objek Terbakar'}
+                        value={filters.object}
+                        onChange={(e) => onChange({ ...filters, object: e.target.value })}
+                      >
+                        <option value="">{isEn ? 'All' : 'Semua'}</option>
+                        {OBJECT_OPTIONS.map((obj) => (
+                          <option key={obj} value={obj}>
+                            {obj}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="filter-field filter-span-2">
+                      <span className="filter-field-label">{isEn ? 'Estimated Loss' : 'Kerugian'}</span>
+                      <select
+                        className="filter-select"
+                        aria-label={isEn ? 'Filter Loss' : 'Filter Kerugian'}
+                        value={filters.lossMode}
+                        onChange={(e) =>
+                          onChange({
+                            ...filters,
+                            lossMode: e.target.value as IncidentFilterState['lossMode'],
+                          })
+                        }
+                      >
+                        <option value="all">{isEn ? 'All Losses' : 'Semua Kerugian'}</option>
+                        <option value="with_loss">
+                          {isEn ? 'With Estimated Loss' : 'Ada Taksiran Kerugian'}
+                        </option>
+                        <option value="no_loss">
+                          {isEn ? 'No / Zero Loss' : 'Tanpa / Nihil Kerugian'}
+                        </option>
+                      </select>
+                    </label>
+                  </div>
+                </details>
+              );
+            })()}
           </div>
 
           <div className="filter-sheet-footer">
