@@ -33,6 +33,7 @@ import {
 } from '@/lib/groupLevel';
 
 import { getUiText, type AppLang } from '@/lib/i18n';
+import { HeatmapCanvasOverlay } from '@/lib/heatmapLayer';
 
 /** Keadaan pewarnaan wilayah; dibaca lewat ref agar handler hover Leaflet tidak memakai nilai basi. */
 interface PaintState {
@@ -283,22 +284,41 @@ export default function IncidentMap({
   const programmaticUntilRef = useRef<number>(0);
   const themeRef = useRef(theme);
   const levelMenuRef = useRef<HTMLDivElement | null>(null);
+  const layerMenuRef = useRef<HTMLDivElement | null>(null);
+  const labelMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [boundaryData, setBoundaryData] =
     useState<AdminBoundaryCollection | null>(null);
   const [groupMode, setGroupMode] = useState<GroupMode>('auto');
   const [levelMenuOpen, setLevelMenuOpen] = useState(false);
-  const [colorByCount, setColorByCount] = useState(true);
+  const [layerMode, setLayerMode] = useState<'choropleth' | 'heatmap' | 'none'>('choropleth');
+  const [layerMenuOpen, setLayerMenuOpen] = useState(false);
+  const [labelMode, setLabelMode] = useState<'full' | 'count' | 'hide'>('full');
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
+  const colorByCount = layerMode === 'choropleth';
+  const showHeatmap = layerMode === 'heatmap';
+  const heatmapRef = useRef<HeatmapCanvasOverlay | null>(null);
 
   useEffect(() => {
-    if (!levelMenuOpen) return;
+    if (!levelMenuOpen && !layerMenuOpen && !labelMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (levelMenuRef.current && !levelMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (levelMenuOpen && levelMenuRef.current && !levelMenuRef.current.contains(target)) {
         setLevelMenuOpen(false);
+      }
+      if (layerMenuOpen && layerMenuRef.current && !layerMenuRef.current.contains(target)) {
+        setLayerMenuOpen(false);
+      }
+      if (labelMenuOpen && labelMenuRef.current && !labelMenuRef.current.contains(target)) {
+        setLabelMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLevelMenuOpen(false);
+      if (e.key === 'Escape') {
+        setLevelMenuOpen(false);
+        setLayerMenuOpen(false);
+        setLabelMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleKey);
@@ -306,7 +326,7 @@ export default function IncidentMap({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [levelMenuOpen]);
+  }, [levelMenuOpen, layerMenuOpen, labelMenuOpen]);
   const clusterEnabled = groupMode !== 'point';
   const [currentZoom, setCurrentZoom] = useState(INITIAL_CITY_ZOOM);
 
@@ -424,6 +444,7 @@ export default function IncidentMap({
     boundaryLayerRef.current = L.layerGroup().addTo(map);
     desaLayerGroupRef.current = L.layerGroup(); // Belum ditambahkan sampai zoom >= 14 (500 m)
     markersLayerRef.current = L.layerGroup().addTo(map);
+    heatmapRef.current = new HeatmapCanvasOverlay(map);
     mapRef.current = map;
     setCurrentZoom(map.getZoom());
     prevZoomRef.current = map.getZoom();
@@ -491,8 +512,20 @@ export default function IncidentMap({
       cityGeoJsonRef.current = null;
       markersLayerRef.current = null;
       markersMapRef.current = {};
+      heatmapRef.current?.remove();
+      heatmapRef.current = null;
     };
   }, []);
+
+  // Sync layer heatmap dengan data kejadian terfilter & status toggle
+  useEffect(() => {
+    const heat = heatmapRef.current;
+    if (!heat) return;
+    heat.setPoints(
+      mappableIncidents.map((i) => ({ lat: i.lat, lng: i.lng, intensity: 1 }))
+    );
+    heat.setVisible(showHeatmap);
+  }, [mappableIncidents, showHeatmap]);
 
   // 2. Update filter CSS dark/light tile
   useEffect(() => {
@@ -1108,7 +1141,16 @@ export default function IncidentMap({
 
   return (
     <>
-      <div ref={containerRef} className="map-canvas" />
+      <div
+        ref={containerRef}
+        className={`map-canvas ${
+          labelMode === 'count'
+            ? 'map-canvas--labels-count'
+            : labelMode === 'hide'
+              ? 'map-canvas--labels-hide'
+              : ''
+        }`}
+      />
 
       <div className="map-top-controls">
         <div className="level-dropdown-wrap" ref={levelMenuRef}>
@@ -1118,7 +1160,10 @@ export default function IncidentMap({
             aria-haspopup="menu"
             aria-expanded={levelMenuOpen}
             aria-label={t.levelMenuAria}
-            onClick={() => setLevelMenuOpen((open) => !open)}
+            onClick={() => {
+              setLevelMenuOpen((open) => !open);
+              setLayerMenuOpen(false);
+            }}
           >
             <span>{levelTriggerText}</span>
             <span aria-hidden="true">▾</span>
@@ -1149,16 +1194,142 @@ export default function IncidentMap({
           )}
         </div>
 
-        <button
-          type="button"
-          className={`color-toggle-btn ${colorByCount ? 'is-on' : ''}`}
-          aria-pressed={colorByCount}
-          aria-label={t.colorToggleAria}
-          onClick={() => setColorByCount((prev) => !prev)}
-        >
-          <span>{t.colorToggle}</span>
-          <span className="dot-switch" aria-hidden="true" />
-        </button>
+        <div className="level-dropdown-wrap" ref={layerMenuRef}>
+          <button
+            type="button"
+            className="level-trigger"
+            aria-haspopup="menu"
+            aria-expanded={layerMenuOpen}
+            aria-label={lang === 'en' ? 'Choose visual layer' : 'Pilih tampilan visual peta'}
+            onClick={() => {
+              setLayerMenuOpen((open) => !open);
+              setLevelMenuOpen(false);
+            }}
+          >
+            <span>
+              {layerMode === 'choropleth'
+                ? lang === 'en'
+                  ? 'Layer: Color'
+                  : 'Tampilan: Warna'
+                : layerMode === 'heatmap'
+                  ? lang === 'en'
+                    ? 'Layer: Heatmap'
+                    : 'Tampilan: Heatmap'
+                  : lang === 'en'
+                    ? 'Layer: Plain'
+                    : 'Tampilan: Polos'}
+            </span>
+            <span aria-hidden="true">▾</span>
+          </button>
+
+          {layerMenuOpen && (
+            <div
+              className="level-menu"
+              role="menu"
+              aria-label={lang === 'en' ? 'Map visual layer' : 'Tampilan visual peta'}
+            >
+              {[
+                {
+                  id: 'choropleth' as const,
+                  label: lang === 'en' ? 'Region Color' : 'Warna Wilayah',
+                  hint: lang === 'en' ? 'Count' : 'Per jumlah',
+                },
+                {
+                  id: 'heatmap' as const,
+                  label: 'Heatmap',
+                  hint: lang === 'en' ? 'Density' : 'Kepadatan',
+                },
+                {
+                  id: 'none' as const,
+                  label: lang === 'en' ? 'Plain' : 'Polos',
+                  hint: lang === 'en' ? 'No fill' : 'Tanpa warna',
+                },
+              ].map((opt) => {
+                const selected = layerMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    className={`level-opt ${selected ? 'level-opt--selected' : ''}`}
+                    onClick={() => {
+                      setLayerMode(opt.id);
+                      setLayerMenuOpen(false);
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    <small>{opt.hint}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="level-dropdown-wrap" ref={labelMenuRef}>
+          <button
+            type="button"
+            className="level-trigger"
+            aria-haspopup="menu"
+            aria-expanded={labelMenuOpen}
+            aria-label={lang === 'en' ? 'Choose area label display' : 'Pilih tampilan label wilayah'}
+            onClick={() => {
+              setLabelMenuOpen((open) => !open);
+              setLevelMenuOpen(false);
+              setLayerMenuOpen(false);
+            }}
+          >
+            <span>
+              Label: {labelMode === 'full' ? 'Full' : labelMode === 'count' ? 'Count' : 'Hide'}
+            </span>
+            <span aria-hidden="true">▾</span>
+          </button>
+
+          {labelMenuOpen && (
+            <div
+              className="level-menu"
+              role="menu"
+              aria-label={lang === 'en' ? 'Area label display' : 'Tampilan label wilayah'}
+            >
+              {[
+                {
+                  id: 'full' as const,
+                  label: 'Full',
+                  hint: lang === 'en' ? 'Count + name' : 'Angka + nama',
+                },
+                {
+                  id: 'count' as const,
+                  label: 'Count',
+                  hint: lang === 'en' ? 'Number only' : 'Angka saja',
+                },
+                {
+                  id: 'hide' as const,
+                  label: 'Hide',
+                  hint: lang === 'en' ? 'Hidden' : 'Sembunyikan',
+                },
+              ].map((opt) => {
+                const selected = labelMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    className={`level-opt ${selected ? 'level-opt--selected' : ''}`}
+                    onClick={() => {
+                      setLabelMode(opt.id);
+                      setLabelMenuOpen(false);
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    <small>{opt.hint}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {(activeDesa || activeKecamatan || activeKabupaten) && (() => {
           const isKota =
@@ -1268,8 +1439,8 @@ export default function IncidentMap({
             <span className="map-legend-title">
               {activeGroupLevel === 'kabupaten'
                 ? lang === 'en'
-                  ? 'Incidents per city/regency'
-                  : 'Jumlah kejadian per kota/kab'
+                  ? 'Incidents per district (polygons)'
+                  : 'Jumlah kejadian per kecamatan (poligon)'
                 : lang === 'en'
                   ? `Incidents per ${paintLevel === 'desa' ? 'village' : 'district'}`
                   : `Jumlah kejadian per ${paintLevel === 'desa' ? 'kel/desa' : 'kecamatan'}`}
@@ -1283,6 +1454,16 @@ export default function IncidentMap({
             <span className="map-legend-chip">
               <span className="map-swatch" style={{ backgroundColor: ZERO_FILL }} />0
             </span>
+          </span>
+        )}
+        {showHeatmap && (
+          <span className="map-legend-item map-legend-heat">
+            <span className="map-legend-title">
+              {lang === 'en' ? 'Heat density' : 'Kepadatan'}
+            </span>
+            <span>{lang === 'en' ? 'Low' : 'Rendah'}</span>
+            <span className="map-heat-bar" />
+            <span>{lang === 'en' ? 'High' : 'Tinggi'}</span>
           </span>
         )}
         <span className="map-legend-note">

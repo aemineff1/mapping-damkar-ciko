@@ -1,18 +1,22 @@
 # 🔥 Peta Kejadian Kebakaran Kota Cirebon — DPKP
 
-Dashboard pemetaan dan analisis kejadian kebakaran berbasis web untuk **Dinas Pemadam Kebakaran dan Penyelamatan (DPKP) Kota Cirebon**. Aplikasi ini memvisualisasikan sebaran titik kejadian kebakaran secara interaktif lengkap dengan batas administratif kecamatan/kelurahan, statistik respons operasional, dan klasifikasi otomatis berbasis AI.
+Dashboard pemetaan dan analisis kejadian kebakaran berbasis web untuk **Dinas Pemadam Kebakaran dan Penyelamatan (DPKP) Kota Cirebon**. Aplikasi ini memvisualisasikan sebaran titik kejadian kebakaran secara interaktif lengkap dengan batas administratif kecamatan/kelurahan, heatmap kepadatan, statistik respons operasional, dan klasifikasi otomatis berbasis AI.
 
 ## ✨ Fitur Utama
 
-- **Peta Interaktif & Pengelompokan Wilayah Bertingkat**
+- **Peta Interaktif, Heatmap & Kontrol Layer Ringkas**
   - Visualisasi titik kejadian menggunakan **Leaflet.js** dan peta dasar **OpenStreetMap (OSM)**.
-  - Mode pengelompokan titik fleksibel (`Auto`, `Kota/Kab`, `Kecamatan`, `Kel/Desa`, `Titik kejadian`) dengan *drill-down* otomatis saat diklik serta toggle pewarnaan choropleth `Warna` ON/OFF.
-  - Poligon batas administratif **Kota Cirebon** beserta **5 kecamatan** (*Harjamukti, Kejaksan, Kesambi, Lemahwungkuk, Pekalipan*) dan kelurahan yang dapat diklik untuk memfilter data.
-- **Filter Multi-Dimensi & Ringkasan Statistik (KPI)**
-  - Filter berdasarkan Tahun, Bulan, Provinsi, Kabupaten/Kota, Kecamatan, Kelurahan/Desa, Dugaan Penyebab, Objek Terbakar, dan Status Kerugian.
-  - Kalkulasi otomatis total kejadian, estimasi total kerugian, korban (meninggal/luka/selamat), median & rata-rata waktu tempuh ke TKP, kecamatan/kelurahan terbanyak, bulan puncak, dan penyebab dominan — lengkap dengan modal rincian interaktif.
-- **Detail Operasional Insiden**
-  - Panel detail (*floating drawer* di desktop & *bottom sheet* di mobile) yang memuat waktu kejadian, kategori penyebab & objek, alamat lengkap, wilayah administratif, waktu ke TKP, durasi pemadaman, total waktu di lokasi, luas terbakar, armada/unit, peleton, jumlah personel, korban, unsur eksternal, *timeline* respons, hingga tautan langsung ke Google Maps.
+  - Mode pengelompokan titik fleksibel (`Auto`, `Kota/Kab`, `Kecamatan`, `Kel/Desa`, `Titik kejadian`) dengan *drill-down* otomatis saat diklik.
+  - Dropdown **Tampilan** tunggal (`Warna Wilayah`, `Heatmap` berbasis HTML5 Canvas tanpa dependensi eksternal, atau `Polos`) serta dropdown **Label** (`Full`, `Count`, `Hide`).
+  - Poligon batas administratif **Kota Cirebon** beserta **5 kecamatan** (*Harjamukti, Kejaksan, Kesambi, Lemahwungkuk, Pekalipan*) dan kelurahan yang dapat diklik untuk memfilter data; wilayah Kab. Cirebon diberi penanda khusus **BKO**.
+  - Badge wilayah aktif di atas peta saat memfilter `Kota/Kab`, `Kecamatan`, atau `Kel/Desa` lengkap dengan jumlah kejadian dan tombol cepat lepas filter (`×`).
+- **Filter Berkelompok & Ringkasan Statistik (KPI)**
+  - Filter terkelompok rapi (**Waktu**, **Wilayah**, dan **Filter Lanjutan** yang dapat dilipat) dengan label eksplisit di setiap dropdown; dropdown `Provinsi` otomatis disembunyikan bila hanya berisi satu nilai.
+  - Kartu KPI transparan: rincian *Kota vs Kab/BKO*, progress bar & pill kelengkapan pencatatan kerugian (`terisi`, `nihil`, `kosong`, `cek`), badge kepatuhan **`SPM ≤ 15 mnt`**, serta penanda lingkup wilayah induk pada kartu *Kecamatan Terbanyak* & *Kel/Desa Terbanyak*.
+  - Daftar kejadian sebelah kiri menampilkan **20 item pertama** dengan tombol `Tampilkan 20 lagi` / `Tampilkan semua` (dan otomatis meluas saat memilih pin dari peta).
+- **Detail Operasional Insiden & Ekspor CSV**
+  - Panel detail (*floating drawer* di desktop & *bottom sheet* di mobile) dengan header sticky solid, badge akurasi sumber titik/tanggal (`sumberTitik`, `tanggalSumber`), status kepatuhan SPM pada waktu ke TKP, rincian armada/personel/korban, *timeline* respons, dan tautan Google Maps.
+  - Tombol **Ekspor CSV** di topbar untuk mengunduh data terfilter (UTF-8 BOM, format tanggal seragam ISO `YYYY-MM-DD`, jam `HH:mm`, label status rapi, dan urutan terbaru → terlama).
 - **Mode Terang/Gelap & Dwi-Bahasa (`ID / EN`)**
   - Dukungan mode terang/gelap dan pergantian bahasa **Indonesia / Inggris** tanpa kedipan saat muat ulang (*pre-paint script* di `layout.tsx`).
 - **Mode Embed (`?embed=1`)**
@@ -24,7 +28,7 @@ Dashboard pemetaan dan analisis kejadian kebakaran berbasis web untuk **Dinas Pe
 ## 🛠️ Teknologi yang Digunakan
 
 - **Framework & Bahasa:** Next.js (App Router), React, TypeScript
-- **Peta & Geospasial:** Leaflet.js, OpenStreetMap, GeoJSON Overpass / Nominatim
+- **Peta & Geospasial:** Leaflet.js, OpenStreetMap, GeoJSON Overpass / Nominatim, Canvas Heatmap (`src/lib/heatmapLayer.ts`)
 - **Styling:** Custom CSS Modular (`src/styles/`) dengan CSS Variables untuk Light/Dark Mode
 - **Backend & Otomasi:** Google Sheets, Google Apps Script, Next.js Route Handler (`/api/revalidate`)
 - **AI Enrichment:** Google Gemini API (`gemini-3.5-flash-lite`)
@@ -42,11 +46,15 @@ Tambahkan di `.env.local` (lokal) dan di dashboard hosting (Vercel):
 ## Changelog
 
 ### Pembaruan Terbaru
+- **Layer Heatmap & Dropdown Kontrol Peta**: Menambahkan layer **Heatmap** berbasis HTML5 Canvas (`src/lib/heatmapLayer.ts`) tanpa dependensi eksternal, menggabungkan mode visual ke dropdown **Tampilan** (`Warna Wilayah` / `Heatmap` / `Polos`), dan menambahkan dropdown **Label** (`Full` / `Count` / `Hide`).
+- **Badge Wilayah Aktif & Koreksi Legenda**: Menampilkan info wilayah aktif (`Kel./Desa` · `Kec.` + jumlah kejadian + tombol lepas filter `×`) langsung di atas peta, serta menyelaraskan judul legenda (`Jumlah kejadian per kecamatan (poligon)` pada zoom Kota/Kab) dan catatan BKO.
+- **Filter Berkelompok & Transparansi KPI/SPM**: Mengelompokkan filter menjadi *Waktu*, *Wilayah* (menyembunyikan `Provinsi` tunggal), dan *Filter Lanjutan* lipat; menambahkan rincian *Kota vs Kab/BKO*, meter & pill kelengkapan kerugian, badge kepatuhan `SPM ≤ 15 mnt`, dan keterangan lingkup induk pada KPI peringkat.
+- **Detail Kejadian, Paginasi Daftar & Ekspor CSV**: Menambahkan badge akurasi (`sumberTitik`, `tanggalSumber`) & status SPM di drawer detail dengan header sticky solid, membatasi tampilan daftar awal menjadi 20 item (`Tampilkan 20 lagi` / `Tampilkan semua`), dan menambahkan **Ekspor CSV** dengan tanggal seragam `YYYY-MM-DD`.
+- **Redesign UI, Logo & Perapian Tablet**: Logo SVG pita api geometris (`public/logo.svg` & `src/app/icon.svg`), font *Plus Jakarta Sans*, glass toolbar/legend/drawer, penghapusan file tak terpakai (`src/lib/csvParser.ts`), dan grid KPI 4×2 di tablet (`600–1023px`) tanpa duplikasi subtitle.
 - **Revalidate On-Demand (`POST /api/revalidate`)**: Menambahkan endpoint revalidasi cache bertag `incidents` (mendukung same-origin untuk tombol `Muat Ulang` dan `REVALIDATE_SECRET` untuk trigger Google Apps Script).
 - **Mode Embed (`?embed=1`) & Tutorial**: Header ringkas dengan tautan `Buka penuh ↗` saat dibuka dalam iframe, plus panduan dan tombol salin kode iframe di modal Info (`i`).
 - **Dukungan Bahasa `ID / EN` Lengkap**: Terjemahan Inggris menyeluruh pada panel filter, kartu & modal KPI, `StatsSummary`, modal Info (`i`), dan skrip *pre-paint* `damkar-lang` di `layout.tsx`.
 - **Perbaikan Stacking Context Modal KPI**: Modal rincian KPI dirender langsung ke `document.body` via `createPortal` agar tidak tertutup kontrol atau legenda peta.
-- **Pembersihan Dependensi & Aset**: Menghapus aset SVG bawaan yang tidak terpakai dan paket yang tidak digunakan.
 
 ### Fitur Sebelumnya
 - **Mode Pengelompokan Wilayah Peta (`Auto`, `Kota/Kab`, `Kecamatan`, `Kel/Desa`, `Titik`)**:

@@ -737,8 +737,17 @@ export default function DashboardClient({
                 <strong>{lang === 'en' ? 'Map & Administrative Boundaries' : 'Peta & Batas Administratif'}</strong>
                 <p>
                   {lang === 'en'
-                    ? 'Leaflet.js with OpenStreetMap (OSM) basemap and administrative boundary polygons for Cirebon City and its 5 districts from Overpass / Nominatim OSM.'
-                    : 'Leaflet.js dengan peta dasar OpenStreetMap (OSM) dan poligon batas administratif Kota Cirebon beserta 5 kecamatan dari Overpass / Nominatim OSM.'}
+                    ? 'Leaflet.js with OpenStreetMap (OSM) basemap, Kota Cirebon boundary polygons (5 districts & villages; Kab. Cirebon = BKO), unified visual layer dropdown (Region Color / Heatmap / Plain), Label dropdown (Full / Count / Hide), and active area indicator badge.'
+                    : 'Leaflet.js dengan peta dasar OpenStreetMap (OSM), poligon batas Kota Cirebon (5 kecamatan & kelurahan; Kab. Cirebon = BKO), dropdown Tampilan (Warna Wilayah / Heatmap / Polos), dropdown Label (Full / Count / Hide), serta badge wilayah aktif di atas peta.'}
+                </p>
+              </div>
+
+              <div className="about-item">
+                <strong>{lang === 'en' ? 'Analytics, SPM & Export' : 'Statistik, SPM & Ekspor'}</strong>
+                <p>
+                  {lang === 'en'
+                    ? 'Grouped filters (Time, Area, collapsible Incident Filters), City vs BKO breakdown, loss completeness pills, SPM ≤ 15 min response compliance badge, coordinate/date accuracy badges in the detail drawer, paginated incident list (20 per batch), and clean ISO-dated CSV export.'
+                    : 'Filter berkelompok (Waktu, Wilayah, dan Filter Lanjutan lipat), rincian Kota vs Kab/BKO, indikator kelengkapan kerugian, badge kepatuhan SPM ≤ 15 menit, badge sumber titik/tanggal di panel detail, daftar bertahap (20 per halaman), serta ekspor CSV rapi berformat tanggal YYYY-MM-DD.'}
                 </p>
               </div>
 

@@ -364,6 +364,23 @@
   height: 0;
 }
 
+.map-legend-heat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-color);
+}
+
+.map-heat-bar {
+  display: inline-block;
+  width: 68px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6 0%, #22d3ee 28%, #facc15 52%, #f97316 75%, #dc2626 100%);
+  border: 1px solid rgba(15, 23, 42, 0.25);
+}
+
 /* Warna swatch legenda diatur dari lib/mapPalette.ts (satu sumber dengan peta). */
 
 /* Desktop (>= 1024px): Panel detail melayang di sisi kanan peta */
@@ -748,6 +765,20 @@
 
 .region-cluster-pill--compact .region-cluster-name {
   display: none;
+}
+
+/* Mode label wilayah: count (angka saja) atau hide (sembunyikan seluruh pill) */
+.map-canvas--labels-count .region-cluster-pill {
+  padding: 3px;
+  gap: 0;
+}
+
+.map-canvas--labels-count .region-cluster-name {
+  display: none;
+}
+
+.map-canvas--labels-hide .region-cluster-wrapper {
+  display: none !important;
 }
 
 .map-legend-scale {
