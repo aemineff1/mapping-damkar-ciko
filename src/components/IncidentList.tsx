@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { IncidentItem } from '@/lib/types';
 import { formatShortRupiah } from '@/lib/incidentUtils';
 import { getUiText, type AppLang } from '@/lib/i18n';
+
+const PAGE_SIZE = 20;
 
 interface IncidentListProps {
   incidents: IncidentItem[];
@@ -19,7 +21,22 @@ export default function IncidentList({
   lang = 'id',
 }: IncidentListProps) {
   const t = getUiText(lang);
+  const isEn = lang === 'en';
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // Jika user memilih pin di peta yang berada di luar batas tampilan saat ini, perluas otomatis.
+  const selectedIndex = useMemo(
+    () => (selectedId ? incidents.findIndex((i) => i.id === selectedId) : -1),
+    [incidents, selectedId]
+  );
+  const effectiveVisibleCount =
+    selectedIndex >= visibleCount ? selectedIndex + 1 : visibleCount;
+  const displayedIncidents = useMemo(
+    () => incidents.slice(0, effectiveVisibleCount),
+    [incidents, effectiveVisibleCount]
+  );
+  const remainingCount = Math.max(0, incidents.length - displayedIncidents.length);
 
   useEffect(() => {
     // Auto-scroll list hanya di desktop agar di mobile tidak menarik scroll menjauh dari peta
@@ -34,7 +51,7 @@ export default function IncidentList({
         block: 'nearest',
       });
     }
-  }, [selectedId]);
+  }, [selectedId, displayedIncidents.length]);
 
   if (incidents.length === 0) {
     return (
@@ -48,7 +65,13 @@ export default function IncidentList({
 
   return (
     <div className="incident-list" aria-label={t.listAria}>
-      {incidents.map((item) => {
+      <div className="incident-list-summary" role="status">
+        {isEn
+          ? `Showing ${displayedIncidents.length} of ${incidents.length} incidents`
+          : `Menampilkan ${displayedIncidents.length} dari ${incidents.length} kejadian`}
+      </div>
+
+      {displayedIncidents.map((item) => {
         const isSelected = item.id === selectedId;
         const lossLabel = item.hasKerugian
           ? formatShortRupiah(item.kerugianNominal)
@@ -86,6 +109,29 @@ export default function IncidentList({
           </button>
         );
       })}
+
+      {remainingCount > 0 && (
+        <div className="incident-list-more">
+          <button
+            type="button"
+            className="incident-more-btn"
+            onClick={() => setVisibleCount(effectiveVisibleCount + PAGE_SIZE)}
+          >
+            {isEn
+              ? `Show ${Math.min(PAGE_SIZE, remainingCount)} more`
+              : `Tampilkan ${Math.min(PAGE_SIZE, remainingCount)} lagi`}
+          </button>
+          {remainingCount > PAGE_SIZE && (
+            <button
+              type="button"
+              className="incident-more-btn incident-more-btn--ghost"
+              onClick={() => setVisibleCount(incidents.length)}
+            >
+              {isEn ? `Show all (${incidents.length})` : `Tampilkan semua (${incidents.length})`}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

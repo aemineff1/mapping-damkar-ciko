@@ -81,12 +81,22 @@ export default function IncidentFilters({
     const responseItems: { item: IncidentItem; minutes: number }[] = [];
     let totalLoss = 0;
     let lossCount = 0;
+    let lossNihil = 0;
     let lossUnknown = 0;
     let lossReview = 0;
+    let kotaCount = 0;
+    let otherKabCount = 0;
+    let spmOkCount = 0;
 
     // Peringkat kecamatan/desa/penyebab berasal dari `rankings` (useIncidentRankings).
     // Statistik lain mengikuti data terfilter aktif
     filteredIncidents.forEach((item) => {
+      if (item.kabupaten && item.kabupaten.toLowerCase().includes('kota cirebon')) {
+        kotaCount++;
+      } else if (item.kabupaten) {
+        otherKabCount++;
+      }
+
       if (item.year && item.month && SHORT_MONTH_NAMES[item.month]) {
         const key = `${item.year}-${item.month}`;
         if (!monthYearMap[key]) {
@@ -112,10 +122,12 @@ export default function IncidentFilters({
 
       if (item.waktuKeTkpMenit !== null) {
         responseItems.push({ item, minutes: item.waktuKeTkpMenit });
+        if (item.waktuKeTkpMenit <= 15) spmOkCount++;
       }
 
       totalLoss += item.kerugianNominal;
       if (item.hasKerugian) lossCount++;
+      if (item.kerugianStatus === 'nihil') lossNihil++;
       if (item.kerugianStatus === 'unknown') lossUnknown++;
       if (item.kerugianStatus === 'review') lossReview++;
     });
@@ -141,6 +153,11 @@ export default function IncidentFilters({
       medianResponse = `${medianMinutes} ${isEn ? 'min' : 'mnt'}`;
     }
 
+    const spmCompliantPct =
+      responseItems.length > 0
+        ? Math.round((spmOkCount / responseItems.length) * 100)
+        : null;
+
     let monthCardLabel = isEn ? 'Peak Month' : 'Bulan Puncak';
     let monthCardCount: number | null = null;
     let monthCardSub = '';
@@ -157,8 +174,13 @@ export default function IncidentFilters({
     return {
       kerugian: formatShortRupiah(totalLoss),
       lossCount,
+      lossNihil,
       lossUnknown,
       lossReview,
+      kotaCount,
+      otherKabCount,
+      spmOkCount,
+      spmCompliantPct,
       avgResponse,
       avgMinutes,
       medianMinutes,
@@ -490,38 +512,63 @@ export default function IncidentFilters({
                   ? 'all data'
                   : 'semua data'}
           </div>
+          {!noData && (stats.kotaCount > 0 || stats.otherKabCount > 0) && (
+            <div className="kpi-sub">
+              {isEn
+                ? `${stats.kotaCount} City · ${stats.otherKabCount} BKO`
+                : `${stats.kotaCount} Kota · ${stats.otherKabCount} Kab/BKO`}
+            </div>
+          )}
         </div>
 
         <div className="kpi-card">
           <div className="kpi-label">{isEn ? 'Estimated Loss' : 'Taksiran Kerugian'}</div>
           <div className="kpi-value kpi-value--emerald">{noData ? '-' : stats.kerugian}</div>
-          <div className="kpi-sub">
-            {noData
-              ? isEn
-                ? 'No data yet'
-                : 'Belum ada data'
-              : [
-                  stats.lossCount > 0
-                    ? isEn
-                      ? `from ${stats.lossCount} incidents`
-                      : `dari ${stats.lossCount} kejadian`
-                    : isEn
-                      ? 'no estimates yet'
-                      : 'belum ada taksiran',
-                  stats.lossUnknown > 0
-                    ? isEn
-                      ? `${stats.lossUnknown} unrecorded`
-                      : `${stats.lossUnknown} belum dicatat`
-                    : '',
-                  stats.lossReview > 0
-                    ? isEn
-                      ? `${stats.lossReview} need review`
-                      : `${stats.lossReview} perlu dicek`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-          </div>
+          {noData ? (
+            <div className="kpi-sub">{isEn ? 'No data yet' : 'Belum ada data'}</div>
+          ) : (
+            <>
+              {filteredIncidents.length > 0 && (
+                <div
+                  className="loss-meter"
+                  aria-label={isEn ? 'Loss recording completeness' : 'Kelengkapan pencatatan kerugian'}
+                >
+                  <span
+                    className="loss-meter-seg--ok"
+                    style={{ width: `${(stats.lossCount / filteredIncidents.length) * 100}%` }}
+                  />
+                  <span
+                    className="loss-meter-seg--nihil"
+                    style={{ width: `${(stats.lossNihil / filteredIncidents.length) * 100}%` }}
+                  />
+                  <span
+                    className="loss-meter-seg--review"
+                    style={{ width: `${(stats.lossReview / filteredIncidents.length) * 100}%` }}
+                  />
+                </div>
+              )}
+              <div className="loss-pills">
+                <span className="loss-pill loss-pill--ok">
+                  {stats.lossCount} {isEn ? 'filled' : 'terisi'}
+                </span>
+                {stats.lossNihil > 0 && (
+                  <span className="loss-pill loss-pill--nihil">
+                    {stats.lossNihil} {isEn ? 'zero' : 'nihil'}
+                  </span>
+                )}
+                {stats.lossUnknown > 0 && (
+                  <span className="loss-pill loss-pill--unknown">
+                    {stats.lossUnknown} {isEn ? 'empty' : 'kosong'}
+                  </span>
+                )}
+                {stats.lossReview > 0 && (
+                  <span className="loss-pill loss-pill--review">
+                    {stats.lossReview} {isEn ? 'check' : 'cek'}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <button
@@ -584,6 +631,11 @@ export default function IncidentFilters({
           </div>
           <div className="kpi-value kpi-value--red">{topKec ? topKec.count : '-'}</div>
           <div className="kpi-sub">{topKec ? topKec.name : isEn ? 'No data yet' : 'Belum ada data'}</div>
+          {(filters.kecamatan || filters.desa) && (
+            <div className="kpi-sub kpi-sub--muted">
+              {isEn ? `Scope: ${kecScopeLabel}` : `Lingkup: ${kecScopeLabel}`}
+            </div>
+          )}
           {kpiMore}
         </button>
 
@@ -608,6 +660,11 @@ export default function IncidentFilters({
           </div>
           <div className="kpi-value kpi-value--emerald">{topDesa ? topDesa.count : '-'}</div>
           <div className="kpi-sub">{topDesa ? topDesa.name : isEn ? 'No data yet' : 'Belum ada data'}</div>
+          {filters.desa && (
+            <div className="kpi-sub kpi-sub--muted">
+              {isEn ? `Scope: ${desaScopeLabel}` : `Lingkup: ${desaScopeLabel}`}
+            </div>
+          )}
           {kpiMore}
         </button>
 
@@ -710,6 +767,15 @@ export default function IncidentFilters({
                 ? 'No time records yet'
                 : 'Belum ada catatan waktu'}
           </div>
+          {stats.spmCompliantPct !== null && (
+            <span
+              className={`spm-badge ${stats.spmCompliantPct >= 80 ? '' : 'spm-badge--warn'}`}
+            >
+              {isEn
+                ? `SPM ≤15m: ${stats.spmCompliantPct}%`
+                : `SPM ≤15 mnt: ${stats.spmCompliantPct}%`}
+            </span>
+          )}
           {kpiMore}
         </button>
       </div>

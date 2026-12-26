@@ -41,23 +41,66 @@ interface PaintState {
   desaScale: CountScale;
   kecCounts: Record<string, number>;
   desaCounts: Record<string, number>;
+  activeKecamatan: string;
+  activeDesa: string;
 }
 
-/** Isi poligon kecamatan: berwarna menurut jumlah bila dicat, selain itu isi biru tipis seperti semula. */
+function isKecInScope(p: PaintState, kec: string): boolean {
+  if (!p.activeKecamatan) return true;
+  return p.activeKecamatan.toLowerCase() === kec.toLowerCase();
+}
+
+function isDesaInScope(p: PaintState, desa: string, kec = ''): boolean {
+  if (p.activeDesa) return p.activeDesa.toLowerCase() === desa.toLowerCase();
+  if (p.activeKecamatan) return p.activeKecamatan.toLowerCase() === kec.toLowerCase();
+  return true;
+}
+
+/** Isi poligon kecamatan: bedakan jelas antara di luar filter, 0 kejadian (masuk filter), dan > 0 kejadian. */
 function kecFill(p: PaintState, kec: string, isSelected: boolean) {
   const count = p.kecCounts[kec.toLowerCase()] || 0;
+  const inScope = isKecInScope(p, kec);
   if (p.level === 'kecamatan') {
-    return { fillColor: p.kecScale.colorFor(count), fillOpacity: count > 0 ? (isSelected ? 0.62 : 0.5) : 0.1 };
+    if (!inScope) {
+      return { fillColor: 'transparent', fillOpacity: 0, opacity: 0.35 };
+    }
+    return {
+      fillColor: p.kecScale.colorFor(count),
+      fillOpacity: count > 0 ? (isSelected ? 0.62 : 0.5) : 0.32,
+      opacity: 1,
+    };
   }
-  return { fillColor: isSelected ? KEC_FILL_SELECTED : KEC_FILL, fillOpacity: isSelected ? 0.14 : 0.03 };
+  if (!inScope) {
+    return { fillColor: 'transparent', fillOpacity: 0, opacity: 0.35 };
+  }
+  return {
+    fillColor: isSelected ? KEC_FILL_SELECTED : KEC_FILL,
+    fillOpacity: isSelected ? 0.14 : 0.03,
+    opacity: 1,
+  };
 }
 
-function desaFill(p: PaintState, desa: string, isSelected: boolean) {
+function desaFill(p: PaintState, desa: string, isSelected: boolean, kec = '') {
   const count = p.desaCounts[desa.toLowerCase()] || 0;
+  const inScope = isDesaInScope(p, desa, kec);
   if (p.level === 'desa') {
-    return { fillColor: p.desaScale.colorFor(count), fillOpacity: count > 0 ? (isSelected ? 0.66 : 0.55) : 0.1 };
+    if (!inScope) {
+      return { fillColor: 'transparent', fillOpacity: 0, opacity: 0.3 };
+    }
+    return {
+      fillColor: p.desaScale.colorFor(count),
+      fillOpacity: count > 0 ? (isSelected ? 0.66 : 0.55) : 0.34,
+      opacity: 1,
+    };
   }
-  return { fillColor: isSelected ? DESA_FILL_SELECTED : DESA_FILL, fillOpacity: isSelected ? 0.18 : 0.04 };
+  if (!inScope) {
+    return { fillColor: 'transparent', fillOpacity: 0, opacity: 0.3 };
+  }
+  return {
+    fillColor: isSelected ? DESA_FILL_SELECTED : DESA_FILL,
+    fillOpacity: isSelected ? 0.18 : 0.04,
+    opacity: 1,
+  };
 }
 
 interface IncidentMapProps {
@@ -275,7 +318,15 @@ export default function IncidentMap({
   const activeKabRef = useRef(activeKabupaten);
   const activeKecRef = useRef(activeKecamatan);
   const activeDesaRef = useRef(activeDesa);
-  const paintRef = useRef<PaintState>({ level: null, kecScale: buildCountScale([]), desaScale: buildCountScale([]), kecCounts: {}, desaCounts: {} });
+  const paintRef = useRef<PaintState>({
+    level: null,
+    kecScale: buildCountScale([]),
+    desaScale: buildCountScale([]),
+    kecCounts: {},
+    desaCounts: {},
+    activeKecamatan: '',
+    activeDesa: '',
+  });
 
   useEffect(() => {
     themeRef.current = theme;
@@ -336,8 +387,16 @@ export default function IncidentMap({
   const activeScale: CountScale | null =
     paintLevel === 'kecamatan' ? kecScale : paintLevel === 'desa' ? desaScale : null;
   useEffect(() => {
-    paintRef.current = { level: paintLevel, kecScale, desaScale, kecCounts, desaCounts };
-  }, [paintLevel, kecScale, desaScale, kecCounts, desaCounts]);
+    paintRef.current = {
+      level: paintLevel,
+      kecScale,
+      desaScale,
+      kecCounts,
+      desaCounts,
+      activeKecamatan,
+      activeDesa,
+    };
+  }, [paintLevel, kecScale, desaScale, kecCounts, desaCounts, activeKecamatan, activeDesa]);
 
   // Pill ringkas (hanya angka) bila level dipaksa lebih halus daripada yang nyaman untuk zoom saat ini.
   const compactPills = isCompactPills(activeGroupLevel, currentZoom);
@@ -536,6 +595,7 @@ export default function IncidentMap({
         {
           style: (feature) => {
             const desaName = feature?.properties?.name || '';
+            const kecName = feature?.properties?.kecamatan || '';
             const isSelected =
               activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
             return {
@@ -543,7 +603,7 @@ export default function IncidentMap({
               color: boundaryColors(themeRef.current).desa,
               weight: isSelected ? 2.5 : 1.4,
               dashArray: '3, 4',
-              ...desaFill(paintRef.current, desaName, isSelected),
+              ...desaFill(paintRef.current, desaName, isSelected, kecName),
             };
           },
           onEachFeature: (feature, polyLayer) => {
@@ -560,7 +620,7 @@ export default function IncidentMap({
               mouseover: (e) => {
                 const target = e.target as L.Path;
                 const isSelHover = activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
-                const baseDesa = desaFill(paintRef.current, desaName, isSelHover).fillOpacity;
+                const baseDesa = desaFill(paintRef.current, desaName, isSelHover, kecName).fillOpacity;
                 target.setStyle({ fillOpacity: Math.min(0.85, baseDesa + 0.16), weight: 2.4 });
               },
               mouseout: (e) => {
@@ -568,7 +628,7 @@ export default function IncidentMap({
                 const isSel =
                   activeDesaRef.current.toLowerCase() === desaName.toLowerCase();
                 target.setStyle({
-                  ...desaFill(paintRef.current, desaName, isSel),
+                  ...desaFill(paintRef.current, desaName, isSel, kecName),
                   weight: isSel ? 2.5 : 1.4,
                 });
               },
@@ -628,6 +688,21 @@ export default function IncidentMap({
 
   // 5. Update style & angka tooltip Kecamatan & Desa secara ringan
   useEffect(() => {
+    const paintNow: PaintState = {
+      level: paintLevel,
+      kecScale,
+      desaScale,
+      kecCounts,
+      desaCounts,
+      activeKecamatan,
+      activeDesa,
+    };
+    paintRef.current = paintNow;
+
+    const outsideLabel = lang === 'en' ? 'outside active filter' : 'di luar filter aktif';
+    const clickHint = lang === 'en' ? 'click to filter' : 'klik untuk filter';
+    const incidentWord = lang === 'en' ? 'incidents' : 'kejadian';
+
     if (kecGeoJsonRef.current) {
       kecGeoJsonRef.current.setStyle((feature) => {
         const kec = feature?.properties?.kecamatan || '';
@@ -638,7 +713,7 @@ export default function IncidentMap({
           color: boundaryColors(theme).kec,
           weight: isSelected ? 2.5 : 1.5,
           dashArray: '5, 5',
-          ...kecFill(paintRef.current, kec, isSelected),
+          ...kecFill(paintNow, kec, isSelected),
         };
       });
 
@@ -648,8 +723,11 @@ export default function IncidentMap({
         const kec = String(feat?.properties?.kecamatan || '');
         if (!kec) return;
         const count = kecCounts[kec.toLowerCase()] || 0;
+        const inScope = isKecInScope(paintNow, kec);
         subLayer.setTooltipContent(
-          `<strong>Kec. ${escapeHtml(kec)}</strong><br/>${count} kejadian (klik untuk filter)`
+          inScope
+            ? `<strong>Kec. ${escapeHtml(kec)}</strong><br/>${count} ${incidentWord} (${clickHint})`
+            : `<strong>Kec. ${escapeHtml(kec)}</strong><br/><em>${outsideLabel}</em> (${clickHint})`
         );
       });
     }
@@ -657,6 +735,7 @@ export default function IncidentMap({
     if (desaGeoJsonRef.current) {
       desaGeoJsonRef.current.setStyle((feature) => {
         const desaName = feature?.properties?.name || '';
+        const kecName = feature?.properties?.kecamatan || '';
         const isSelected =
           activeDesa.toLowerCase() === desaName.toLowerCase();
         return {
@@ -664,7 +743,7 @@ export default function IncidentMap({
           color: boundaryColors(theme).desa,
           weight: isSelected ? 2.5 : 1.4,
           dashArray: '3, 4',
-          ...desaFill(paintRef.current, desaName, isSelected),
+          ...desaFill(paintNow, desaName, isSelected, kecName),
         };
       });
 
@@ -675,9 +754,12 @@ export default function IncidentMap({
         const kecName = String(feat?.properties?.kecamatan || '');
         if (!desaName) return;
         const count = desaCounts[desaName.toLowerCase()] || 0;
+        const inScope = isDesaInScope(paintNow, desaName, kecName);
         const subKec = kecName ? ` • Kec. ${escapeHtml(kecName)}` : '';
         subLayer.setTooltipContent(
-          `<strong>Kel/Desa ${escapeHtml(desaName)}</strong>${subKec}<br/>${count} kejadian (klik untuk filter)`
+          inScope
+            ? `<strong>Kel/Desa ${escapeHtml(desaName)}</strong>${subKec}<br/>${count} ${incidentWord} (${clickHint})`
+            : `<strong>Kel/Desa ${escapeHtml(desaName)}</strong>${subKec}<br/><em>${outsideLabel}</em> (${clickHint})`
         );
       });
     }
@@ -691,7 +773,7 @@ export default function IncidentMap({
         fill: false,
       });
     }
-  }, [theme, activeKecamatan, activeDesa, kecCounts, desaCounts, paintLevel, kecScale, desaScale, boundaryData]);
+  }, [theme, lang, activeKecamatan, activeDesa, kecCounts, desaCounts, paintLevel, kecScale, desaScale, boundaryData]);
 
   // 6. Fit bounds HANYA ketika filter berubah dari dropdown kiri
   useEffect(() => {
@@ -1077,6 +1159,74 @@ export default function IncidentMap({
           <span>{t.colorToggle}</span>
           <span className="dot-switch" aria-hidden="true" />
         </button>
+
+        {(activeDesa || activeKecamatan || activeKabupaten) && (() => {
+          const isKota =
+            !activeKabupaten || activeKabupaten.toLowerCase().includes('kota cirebon');
+          const desaPrefix = isKota ? 'Kel.' : 'Desa';
+          const scopeLabel = activeDesa
+            ? `${desaPrefix} ${activeDesa}${activeKecamatan ? ` · Kec. ${activeKecamatan}` : ''}`
+            : activeKecamatan
+              ? `Kec. ${activeKecamatan}`
+              : activeKabupaten;
+          const handleClearScope = () => {
+            if (activeDesa) {
+              onSelectDesa?.('');
+            } else if (activeKecamatan) {
+              onSelectKecamatan('');
+            } else {
+              onSelectKabupaten?.('');
+            }
+          };
+
+          return (
+            <div
+              className="map-scope-badge"
+              role="status"
+              aria-label={
+                lang === 'en'
+                  ? `Active area: ${scopeLabel}, ${incidents.length} incidents`
+                  : `Wilayah aktif: ${scopeLabel}, ${incidents.length} kejadian`
+              }
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
+                <circle cx="12" cy="9.5" r="2.5" />
+              </svg>
+              <span className="map-scope-name">{scopeLabel}</span>
+              <span className="map-scope-count">
+                {incidents.length} {lang === 'en' ? 'inc.' : 'kej.'}
+              </span>
+              <button
+                type="button"
+                className="map-scope-clear"
+                onClick={handleClearScope}
+                aria-label={
+                  lang === 'en'
+                    ? `Clear filter ${scopeLabel}`
+                    : `Lepas filter ${scopeLabel}`
+                }
+                title={
+                  lang === 'en'
+                    ? 'Step out of this area filter'
+                    : 'Lepas filter wilayah aktif'
+                }
+              >
+                ×
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="map-legend" aria-hidden="true">
@@ -1116,9 +1266,13 @@ export default function IncidentMap({
         {paintLevel && activeScale && activeScale.classes.length > 0 && (
           <span className="map-legend-item map-legend-scale">
             <span className="map-legend-title">
-              {lang === 'en'
-                ? `Incidents per ${paintLevel === 'desa' ? 'village' : 'district'}`
-                : `Jumlah kejadian per ${paintLevel === 'desa' ? 'kel/desa' : 'kecamatan'}`}
+              {activeGroupLevel === 'kabupaten'
+                ? lang === 'en'
+                  ? 'Incidents per city/regency'
+                  : 'Jumlah kejadian per kota/kab'
+                : lang === 'en'
+                  ? `Incidents per ${paintLevel === 'desa' ? 'village' : 'district'}`
+                  : `Jumlah kejadian per ${paintLevel === 'desa' ? 'kel/desa' : 'kecamatan'}`}
             </span>
             {activeScale.classes.map((k) => (
               <span key={k.label} className="map-legend-chip">
@@ -1131,6 +1285,11 @@ export default function IncidentMap({
             </span>
           </span>
         )}
+        <span className="map-legend-note">
+          {lang === 'en'
+            ? 'Polygons: Kota Cirebon only (Kab. Cirebon = BKO)'
+            : 'Poligon: khusus Kota Cirebon (Kab. Cirebon = BKO)'}
+        </span>
       </div>
     </>
   );

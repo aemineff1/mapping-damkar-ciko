@@ -1,7 +1,7 @@
 .incident-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   overflow-y: auto;
   flex: 1;
   min-height: 160px;
@@ -25,33 +25,34 @@
 .incident-card {
   width: 100%;
   text-align: left;
-  padding: 9px 11px;
-  background-color: var(--bg-elevated);
+  padding: 11px 12px;
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   color: var(--text-primary);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  gap: 4px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .incident-card:hover {
   border-color: var(--border-strong);
+  background-color: var(--bg-elevated);
 }
 
-/* Card aktif: merah dengan outline hitam */
+/* Card aktif: aksen merah lembut yang modern */
 .incident-card--selected {
-  border-color: #dc2626;
-  outline: 2px solid var(--select-ring);
-  outline-offset: -1px;
-  background-color: rgba(220, 38, 38, 0.08);
+  border-color: var(--accent-red);
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.2), var(--shadow-sm);
+  background-color: var(--accent-red-soft);
 }
 
 [data-theme='dark'] .incident-card--selected {
-  border-color: #ef4444;
-  background-color: rgba(239, 68, 68, 0.16);
+  border-color: var(--accent-red);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.28), var(--shadow-sm);
 }
 
 .incident-card-top {
@@ -63,30 +64,31 @@
 }
 
 .incident-date {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent-red-text);
 }
 
 .incident-badge {
-  font-size: 12px;
-  font-weight: 700;
-  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
   border-radius: 999px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-color);
   color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .incident-object {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .incident-address {
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.38;
   color: var(--text-secondary);
   overflow: hidden;
   display: -webkit-box;
@@ -103,12 +105,50 @@
 }
 
 .incident-loss {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent-emerald);
 }
 
 .incident-no-pin {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
+}
+
+.incident-list-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 2px 2px 0;
+}
+
+.incident-list-more {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.incident-more-btn {
+  flex: 1;
+  min-height: 36px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.incident-more-btn:hover {
+  border-color: var(--accent-blue-text);
+  color: var(--accent-blue-text);
+}
+
+.incident-more-btn--ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+  border-color: var(--border-color);
 }

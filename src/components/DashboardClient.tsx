@@ -14,6 +14,7 @@ import { causeFootnote, splitCauses } from '@/lib/incidentStats';
 import { useDialogA11y } from '@/lib/useDialogA11y';
 import { useIncidentRankings } from '@/lib/useIncidentRankings';
 import { getUiText, LANG_STORAGE_KEY, type AppLang } from '@/lib/i18n';
+import { exportIncidentsCsv } from '@/lib/exportCsv';
 
 const IncidentMap = dynamic(() => import('./IncidentMap'), {
   ssr: false,
@@ -378,9 +379,19 @@ export default function DashboardClient({
   }, [initialIncidents]);
 
   const metaText = [
-    `${statsHeader.inArea} dari ${initialIncidents.length} kejadian terpetakan`,
-    statsHeader.outArea > 0 ? `${statsHeader.outArea} titik di luar area layanan` : '',
-    statsHeader.latestSync ? `Data per ${statsHeader.latestSync} WIB` : '',
+    lang === 'en'
+      ? `${statsHeader.inArea} of ${initialIncidents.length} incidents mapped`
+      : `${statsHeader.inArea} dari ${initialIncidents.length} kejadian terpetakan`,
+    statsHeader.outArea > 0
+      ? lang === 'en'
+        ? `${statsHeader.outArea} outside service area`
+        : `${statsHeader.outArea} titik di luar area layanan`
+      : '',
+    statsHeader.latestSync
+      ? lang === 'en'
+        ? `Updated ${statsHeader.latestSync} WIB`
+        : `Data per ${statsHeader.latestSync} WIB`
+      : '',
   ]
     .filter(Boolean)
     .join(' • ');
@@ -425,14 +436,18 @@ export default function DashboardClient({
       <header className="topbar">
         <div className="topbar-brand">
           <div className="topbar-logo" aria-hidden="true">
-            🔥
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.svg" alt="" width={36} height={36} />
           </div>
           <div>
             <h1 className="topbar-title">
               <span className="topbar-title-full">{t.titleFull}</span>
               <span className="topbar-title-short">{t.titleShort}</span>
             </h1>
-            <p className="topbar-subtitle">{metaText}</p>
+            <p className="topbar-subtitle">
+              <span className="live-dot" aria-hidden="true" />
+              <span>{metaText}</span>
+            </p>
           </div>
         </div>
 
@@ -444,7 +459,10 @@ export default function DashboardClient({
             aria-label={lang === 'id' ? 'Switch language to English' : 'Ganti bahasa ke Indonesia'}
             title={lang === 'id' ? 'Switch to English' : 'Ganti ke Bahasa Indonesia'}
           >
-            <span aria-hidden="true">🌐</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
             <span>{lang.toUpperCase()}</span>
           </button>
 
@@ -466,9 +484,40 @@ export default function DashboardClient({
             onClick={toggleTheme}
             aria-label={theme === 'light' ? t.themeToDark : t.themeToLight}
           >
-            <span aria-hidden="true">{theme === 'light' ? '🌙' : '☀️'}</span>
-            <span className="btn-label"> {theme === 'light' ? t.themeDark : t.themeLight}</span>
+            {theme === 'light' ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="5" />
+                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+              </svg>
+            )}
+            <span className="btn-label">{theme === 'light' ? t.themeDark : t.themeLight}</span>
           </button>
+
+          {!isEmbed && (
+            <button
+              type="button"
+              className="topbar-btn"
+              disabled={filtered.length === 0}
+              onClick={() => exportIncidentsCsv(filtered, lang)}
+              aria-label={lang === 'en' ? 'Export filtered data to CSV' : 'Ekspor data terfilter ke CSV'}
+              title={
+                lang === 'en'
+                  ? `Export ${filtered.length} filtered incidents to CSV`
+                  : `Ekspor ${filtered.length} kejadian terfilter ke CSV`
+              }
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span className="btn-label">{lang === 'en' ? 'Export CSV' : 'Ekspor CSV'}</span>
+            </button>
+          )}
 
           {isEmbed ? (
             <a
@@ -482,13 +531,16 @@ export default function DashboardClient({
           ) : (
             <button
               type="button"
-              className="topbar-btn"
+              className="topbar-btn topbar-btn--primary"
               disabled={isPending}
               onClick={handleRefresh}
               aria-label={t.reloadAria}
             >
-              <span aria-hidden="true">↻</span>
-              <span className="btn-label"> {isPending ? t.reloading : t.reload}</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M23 4v6h-6M1 20v-6h6" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+              </svg>
+              <span className="btn-label">{isPending ? t.reloading : t.reload}</span>
             </button>
           )}
         </div>

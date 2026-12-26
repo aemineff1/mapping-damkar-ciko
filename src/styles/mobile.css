@@ -536,11 +536,15 @@
   .topbar-btn .btn-label {
     display: inline;
   }
+
+  .sidebar-meta {
+    display: none;
+  }
 }
 
 @media (min-width: 600px) and (max-width: 1023px) {
   .kpi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .workspace[data-tab='statistik'] .mobile-stats-summary {

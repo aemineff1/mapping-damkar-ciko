@@ -115,6 +115,21 @@ export default function IncidentDetailCard({
         )}
       </div>
 
+      {(incident.sumberTitik || incident.tanggalSumber) && (
+        <div className="accuracy-row">
+          {incident.sumberTitik && (
+            <span className="acc-badge">
+              {lang === 'en' ? 'Pin' : 'Titik'}: {incident.sumberTitik}
+            </span>
+          )}
+          {incident.tanggalSumber && (
+            <span className="acc-badge">
+              {lang === 'en' ? 'Date' : 'Tgl'}: {incident.tanggalSumber}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="detail-grid">
         <div className="detail-item detail-item--full">
           <span className="detail-label">{t.location}</span>
@@ -124,6 +139,19 @@ export default function IncidentDetailCard({
         <div className="detail-item">
           <span className="detail-label">{t.responseTime}</span>
           <span className={`detail-val ${tkpIsEmpty ? 'detail-val--muted' : ''}`}>{tkpValue}</span>
+          {incident.waktuKeTkpMenit !== null && (
+            <span
+              className={`spm-inline ${incident.waktuKeTkpMenit <= 15 ? 'spm-inline--ok' : 'spm-inline--warn'}`}
+            >
+              {incident.waktuKeTkpMenit <= 15
+                ? lang === 'en'
+                  ? 'Meets SPM ≤ 15 min'
+                  : 'Memenuhi SPM ≤ 15 mnt'
+                : lang === 'en'
+                  ? 'Exceeds 15 min'
+                  : 'Melebihi 15 mnt'}
+            </span>
+          )}
           {tkpSub && <span className="detail-sub">{tkpSub}</span>}
         </div>
 

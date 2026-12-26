@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import { DASHBOARD_CONFIG } from '@/lib/config';
 import '../styles/tokens.css';
 import '../styles/base.css';
@@ -7,6 +8,13 @@ import '../styles/map.css';
 import '../styles/list.css';
 import '../styles/stats.css';
 import '../styles/mobile.css';
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-sans',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'Peta Kejadian Kebakaran Kota Cirebon — DPKP',
@@ -38,7 +46,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" data-theme="light" suppressHydrationWarning>
+    <html
+      lang="id"
+      data-theme="light"
+      className={plusJakartaSans.variable}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
