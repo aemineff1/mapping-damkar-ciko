@@ -158,6 +158,7 @@ export const ADMIN_CANONICAL_MAP: Record<string, string> = {
   'lemah wungkuk': 'Lemahwungkuk',
   'lemahwungku': 'Lemahwungkuk',
   'lemahwungkuk': 'Lemahwungkuk',
+  'kesepuhan': 'Kasepuhan',
   'karyamula': 'Karyamulya',
   'karya mulya': 'Karyamulya',
   'karyamulya': 'Karyamulya',
@@ -228,10 +229,10 @@ const LOSS_UNIT_MULT: Record<string, number> = {
 
 export type LossParseStatus = 'Tercatat' | 'Nihil' | 'Tidak Diisi' | 'Perlu Dicek' | 'Tidak Terbaca';
 
-/** Angka gaya Indonesia: "1.500.000" / "1,5" / "2.5" / "1,500". */
+/** Angka gaya Indonesia: "1.500.000" / "1000.000" / "1,5" / "2.5" / "1,500". */
 function parseIdNumber(str: string): number {
-  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(str)) return parseFloat(str.replace(/\./g, '').replace(',', '.'));
-  if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(str)) return parseFloat(str.replace(/,/g, ''));
+  if (/^\d+(?:\.\d{3})+(?:,\d+)?$/.test(str)) return parseFloat(str.replace(/\./g, '').replace(',', '.'));
+  if (/^\d+(?:,\d{3})+(?:\.\d+)?$/.test(str)) return parseFloat(str.replace(/,/g, ''));
   return parseFloat(str.replace(',', '.'));
 }
 
@@ -269,7 +270,7 @@ export function parseRupiahDetailed(raw: string | number | null | undefined): {
     return { nominal: 0, status: 'Nihil', note: '' };
   }
 
-  const tokenRx = /(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(miliar|milyar|juta(?:an)?|jt|ribu|rb|mil|k|m)?(?![a-z0-9²])/g;
+  const tokenRx = /(\d+(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(miliar|milyar|juta(?:an)?|jt|ribu|rb|mil|k|m)?(?![a-z0-9²])/g;
   const tokens: { num: number; unit: string; start: number; end: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = tokenRx.exec(s)) !== null) {
@@ -626,9 +627,12 @@ const MAX_TRAVEL_MINUTES = 240;
  * Jam dinding seperti "14.35" / "14:35" BUKAN durasi dan ditolak (null) — sebelumnya
  * parser mengambil angka pertama sehingga "14.35" terbaca sebagai 14 menit.
  */
+const MAX_HANDLING_MINUTES = 720;
+
 function parseDurationMinutes(raw: string): number | null {
   const s = String(raw || '').toLowerCase().trim();
-  if (!s || /^[-–—.]+$/.test(s)) return null;
+  if (!s || /^[-−–—.]+$/.test(s)) return null;
+  if (/^[-−–—]\s*\d/.test(s)) return null;
   if (/^\d{1,2}\s*[:.]\s*\d{2}(\s*(wib|wit|wita))?$/.test(s)) return null;
 
   const jam = s.match(/(\d+(?:[.,]\d+)?)\s*jam/);
@@ -1058,9 +1062,14 @@ export function parseIncidentsDetailed(csvText: string): { incidents: IncidentIt
     // "Waktu menuju TKP" bila ternyata berisi durasi. Nilai di luar batas wajar dibuang.
     // Durasi penanganan: isian sheet → selisih awal pemadaman s/d selesai operasi.
     // (Total penanganan TIDAK boleh jatuh ke waktu ke TKP: itu dua hal berbeda.)
+    const fallbackDurasi = minutesBetween(awalPemadamanClock, selesaiClock);
     const durasiMenit =
-      parseDurationMinutes(durasiSheetRaw) ?? minutesBetween(awalPemadamanClock, selesaiClock);
-    const durasiRaw = durasiSheetRaw || (durasiMenit !== null ? formatDurationMinutes(durasiMenit) : '');
+      parseDurationMinutes(durasiSheetRaw) ??
+      (fallbackDurasi !== null && fallbackDurasi <= MAX_HANDLING_MINUTES ? fallbackDurasi : null);
+    const isNegativeDurationRaw = /^[-−–—]\s*\d/.test(durasiSheetRaw.trim());
+    const durasiRaw =
+      (isNegativeDurationRaw ? '' : durasiSheetRaw) ||
+      (durasiMenit !== null ? formatDurationMinutes(durasiMenit) : '');
 
     const keTkpCandidate =
       parseDurationMinutes(waktuKeTkpRaw) ??

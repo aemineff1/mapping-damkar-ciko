@@ -185,7 +185,7 @@ function parseElementsToFeatures(
           name: desaName,
           level: 'desa',
           kecamatan: mappedKec,
-          kabupaten: isKota ? 'Kota Cirebon' : 'Kabupaten Cirebon',
+          kabupaten: isKota ? 'Kota Cirebon' : 'Kab. Cirebon',
         },
         geometry,
       });

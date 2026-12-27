@@ -46,3 +46,6 @@ next-env.d.ts
 *.csv
 *.xlsx
 *.xls
+
+# Backup Google Apps Script lokal
+app_script/
