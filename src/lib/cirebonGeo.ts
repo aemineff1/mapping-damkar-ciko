@@ -21,7 +21,7 @@ export interface AdminBoundaryCollection {
   features: AdminBoundaryFeature[];
 }
 
-const CACHE_KEY = 'firemap-cirebon-admin-boundaries-v5';
+const CACHE_KEY = 'firemap-cirebon-admin-boundaries-v6';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
 
 const KELURAHAN_TO_KEC_KOTA: Record<string, string> = {
